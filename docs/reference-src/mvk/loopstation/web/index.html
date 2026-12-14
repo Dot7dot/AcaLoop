@@ -1,0 +1,94 @@
+<!--
+SNAPSHOT: Recovered from the Claude Code transcript of session "Loopstation 系統規劃" (2026-12-13/14).
+Full read before the white restyle + the device.css <link> edit. The restyle agent later added <i class="led"> markup to some keys; that markup is NOT included.
+-->
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loopstation</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/web/app.css">
+<link rel="stylesheet" href="/web/device.css">
+<script type="module" src="/web/js/main.js"></script>
+</head>
+<body>
+<header id="top">
+  <div class="zone left">
+    <svg class="ic logo" aria-hidden="true"><use href="/web/icons.svg#i-logo"/></svg>
+    <button id="proj" class="proj" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="專案" data-tip="專案">
+      <span id="proj-name"></span><svg class="ic sm" aria-hidden="true"><use href="/web/icons.svg#i-chevron-down"/></svg>
+    </button>
+    <div id="projmenu" class="menu" role="menu" hidden></div>
+  </div>
+  <div class="zone mid">
+    <button id="b-import" class="ib" type="button" aria-label="匯入" data-tip="匯入"><svg class="ic"><use href="/web/icons.svg#i-import"/></svg></button>
+    <button id="b-rec" class="ib rec" type="button" aria-label="錄製" data-tip="錄製" data-key="R"><svg class="ic"><use href="/web/icons.svg#i-rec"/></svg></button>
+    <div id="srcpick" class="pick" hidden>
+      <button id="src-av" class="round" type="button" aria-label="錄影音" data-tip="錄影音"><svg class="ic"><use href="/web/icons.svg#i-cam"/></svg></button>
+      <button id="src-a" class="round" type="button" aria-label="只錄音" data-tip="只錄音"><svg class="ic"><use href="/web/icons.svg#i-mic"/></svg></button>
+    </div>
+  </div>
+  <div class="zone right">
+    <label class="bpm" data-tip="BPM"><input id="bpm" class="num" type="number" min="0" max="400" step="1" inputmode="numeric" placeholder="0" aria-label="BPM"></label>
+    <button id="b-metro" class="ib" type="button" aria-label="節拍器" aria-pressed="false" data-tip="節拍器"><svg class="ic"><use href="/web/icons.svg#i-metronome"/></svg></button>
+    <button id="b-magnet" class="ib" type="button" aria-label="吸附" aria-pressed="true" data-tip="吸附" data-key="Alt"><svg class="ic"><use href="/web/icons.svg#i-magnet"/></svg></button>
+    <button id="b-lat" class="ib lat" type="button" aria-label="延遲校準" data-tip="延遲校準"><svg class="ic"><use href="/web/icons.svg#i-latency"/></svg><span id="lat-ms" class="num"></span></button>
+  </div>
+  <div class="zone far">
+    <button id="b-draft" class="ib sm" type="button" aria-label="快速草稿" data-tip="快速草稿"><svg class="ic"><use href="/web/icons.svg#i-draft"/></svg></button>
+    <button id="b-export" class="ib exp" type="button" aria-label="匯出" data-tip="匯出">
+      <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" pathLength="100"/></svg>
+      <svg class="ic"><use href="/web/icons.svg#i-export"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section id="preview" aria-label="預覽">
+    <div class="frame">
+      <canvas id="stage"></canvas>
+      <div id="countdown" class="num" aria-live="assertive"></div>
+    </div>
+  </section>
+
+  <section id="tl" aria-label="時間軸">
+    <div class="corner"></div>
+    <canvas id="ruler"></canvas>
+    <div id="scroll">
+      <div id="heads"></div>
+      <div id="lanes"><canvas id="lanes-bg"></canvas><canvas id="lanes-fg"></canvas></div>
+    </div>
+    <div id="empty" hidden>
+      <div class="dropbox">
+        <svg class="ic xl" aria-hidden="true"><use href="/web/icons.svg#i-drop"/></svg>
+        <span class="soft">拖進影片</span>
+      </div>
+      <button id="empty-mic" class="round big" type="button" aria-label="錄音" data-tip="錄音"><svg class="ic"><use href="/web/icons.svg#i-mic"/></svg></button>
+    </div>
+  </section>
+</main>
+
+<footer id="transport">
+  <button id="b-start" class="ib" type="button" aria-label="回到開頭" data-tip="回到開頭" data-key="Home"><svg class="ic"><use href="/web/icons.svg#i-to-start"/></svg></button>
+  <button id="b-play" class="ib play" type="button" aria-label="播放" data-tip="播放" data-key="Space"><svg class="ic"><use href="/web/icons.svg#i-play"/></svg></button>
+  <span id="tc" class="tc num">00:00.00</span>
+  <button id="b-loop" class="ib" type="button" aria-label="循環" aria-pressed="false" data-tip="循環" data-key="L"><svg class="ic"><use href="/web/icons.svg#i-loop"/></svg></button>
+  <span class="sep"></span>
+  <button id="b-cut" class="ib" type="button" aria-label="切" data-tip="切" data-key="S"><svg class="ic"><use href="/web/icons.svg#i-cut"/></svg></button>
+  <button id="b-undo" class="ib" type="button" aria-label="復原" data-tip="復原" data-key="Ctrl+Z"><svg class="ic"><use href="/web/icons.svg#i-undo"/></svg></button>
+  <button id="b-redo" class="ib" type="button" aria-label="重做" data-tip="重做" data-key="Ctrl+Y"><svg class="ic"><use href="/web/icons.svg#i-redo"/></svg></button>
+  <span class="grow"></span>
+  <button id="b-zout" class="ib" type="button" aria-label="縮小" data-tip="縮小" data-key="−"><svg class="ic"><use href="/web/icons.svg#i-zoom-out"/></svg></button>
+  <input id="zoom" class="slider" type="range" min="0" max="1000" value="400" aria-label="縮放">
+  <button id="b-zin" class="ib" type="button" aria-label="放大" data-tip="放大" data-key="+"><svg class="ic"><use href="/web/icons.svg#i-zoom-in"/></svg></button>
+</footer>
+
+<div id="vpool" aria-hidden="true"></div>
+<div id="tip" role="tooltip"></div>
+<div id="toasts" aria-live="polite"></div>
+</body>
+</html>
+

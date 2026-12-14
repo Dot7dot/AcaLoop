@@ -1,0 +1,47 @@
+{
+  "title": "Neu Roses",
+  "artist": "Daniel Caesar",
+  "notes": "8-voice a cappella cover, first 30 s. ref clock = BASS take. Anchor from the creator: bass's first (offbeat) note enters together with the lead's first word 'think' (lead own 2.28 s, bass own 1.535 s). lyric group = lead/harm/lowh/hhar (aligned by whisper words + onsets), chord group = bass/bari/tenor/top (aligned by onset-flux / chroma-novelty). group_shift.lyric ties them together.",
+  "media_dir": "media",
+  "output": "neu_roses_acapella.mp4",
+  "canvas": {"w": 1080, "h": 1920, "fps": 30},
+  "work_size": [720, 1280],
+  "theme": {"bg": [22, 12, 17], "accent": [255, 92, 138], "tile_bg": [40, 20, 30], "text": [255, 240, 244], "muted": [230, 190, 205]},
+  "layout": {"cols": 3, "rows": 4, "margin": 12, "lead": [0, 0, 2, 2], "tile": [0, 2], "radius": 30},
+  "texts": {
+    "tile": ["A CAPPELLA COVER", "Neu Roses", "Daniel Caesar", "一人八聲部 · 阿卡貝拉"],
+    "counter_label": "VOICES 聲部",
+    "opening": ["Neu Roses", "A CAPPELLA COVER · 阿卡貝拉翻唱"],
+    "opening_time": [0.2, 0.5, 1.3, 1.7],
+    "end": ["謝謝收聽", "THANKS FOR LISTENING", "Neu Roses - Daniel Caesar (cover)"]
+  },
+  "timing": {"r0": -0.745, "music_end": 28.0, "fade": [27.2, 28.2], "end_card": 1.9, "anim": 0.38, "audio_lead": 0.12},
+  "mix": {"lufs": -14, "tp": -1.5, "denoise": -30},
+  "group_shift": {"lyric": 0.435},
+  "tracks": [
+    {"key": "lead", "file": "主唱.mp4", "group": "lyric", "off": 0.31, "en": "LEAD", "zh": "主唱", "slot": "lead",
+     "color": [255, 92, 138], "face": [345, 575, 370], "gain_db": 2.0, "hp": 90, "pan": 0.0, "enter": -0.745},
+    {"key": "bass", "file": "818869282.558760.mp4", "group": "chord", "off": 0.0, "en": "BASS", "zh": "低音", "slot": [3, 1],
+     "color": [157, 141, 241], "face": [390, 405, 530], "gain_db": 1.0, "hp": 45, "eq": "bass=g=4:f=110", "pan": 0.0,
+     "enter": 1.535, "why_enter": "with the lead's 'think' (creator's anchor)"},
+    {"key": "bari", "file": "818869282.476461.mp4", "group": "chord", "off": 0.87, "en": "BARITONE", "zh": "次低音", "slot": [3, 2],
+     "color": [201, 160, 220], "face": [370, 430, 540], "gain_db": -3.0, "vol": 0.7, "hp": 60, "pan": 0.18,
+     "enter": 4.87, "why_enter": "note change to G#2", "vol_history": "creator: -30%"},
+    {"key": "harm", "file": "818869282.725902.mp4", "group": "lyric", "off": 3.15, "en": "HARMONY", "zh": "和聲", "slot": [2, 1],
+     "color": [255, 179, 193], "face": [470, 440, 440], "gain_db": -2.0, "hp": 80, "pan": -0.22,
+     "enter": 7.815, "why_enter": "own phrase start 11.40"},
+    {"key": "tenor", "file": "818869282.819377.mp4", "group": "chord", "off": 0.76, "en": "TENOR", "zh": "中音", "slot": [3, 0],
+     "color": [233, 196, 106], "face": [380, 595, 300], "gain_db": -4.0, "hp": 70, "pan": -0.32,
+     "enter": 11.96, "why_enter": "note change to E3"},
+    {"key": "lowh", "file": "818869282.674327.mp4", "group": "lyric", "off": 0.37, "en": "LOW HARM", "zh": "低和聲", "slot": [2, 2],
+     "color": [244, 162, 97], "face": [440, 450, 420], "gain_db": -3.0, "hp": 70, "pan": 0.25,
+     "enter": 13.675, "why_enter": "own phrase start 14.48"},
+    {"key": "top", "file": "818869282.775547.mp4", "group": "chord", "off": 1.38, "en": "TOP", "zh": "高音", "slot": [2, 0],
+     "color": [255, 143, 163], "face": [415, 580, 360], "gain_db": -4.5, "hp": 110, "pan": 0.32,
+     "enter": 17.17, "why_enter": "note change to D4"},
+    {"key": "hhar", "file": "818869282.616057.mp4", "group": "lyric", "off": 1.08, "en": "HIGH HARM", "zh": "高和聲", "slot": [1, 2],
+     "color": [126, 214, 223], "face": [420, 455, 430], "gain_db": 2.0, "vol": [0.7, 1.5], "hp": 90, "pan": -0.12,
+     "enter": 21.805, "why_enter": "own phrase start 23.32", "vol_history": "was mistaken for the lead; creator: -30%, later +50%"}
+  ]
+}
+

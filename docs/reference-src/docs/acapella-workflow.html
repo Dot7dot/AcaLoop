@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>阿卡貝拉製作流程</title>
+<meta name="claude:search" content="一頁式步驟教學：從空白專案開始，用本機剪輯台 Loopstation 錄製、疊加、對齊、剪接、調音量並匯出一人多聲部阿卡貝拉音樂影片。每一步都能打勾記錄進度，附快捷鍵表。純白立體風格，按鍵像實體裝置，配粉、杏、石、鼠尾草綠與板岩灰。也可稱為 a cappella 教學、多軌翻唱工作流程、剪輯台使用手冊。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#FFFFFF,#1E2425);--panel:light-dark(#FCFBF9,#252C2D);--well:light-dark(#F4F2EE,#192021);
+  --ink:light-dark(#4A5759,#EDE9E3);--dim:light-dark(#7E8B8C,#A3AEAE);--line:light-dark(#EEEBE5,#323B3C);
+  --blush:#EDAFB8;--peach:light-dark(#F7E1D7,#3A3130);--stone:light-dark(#DEDBD2,#3B4344);--sage:#B0C4B1;
+  --accent:light-dark(#729475,#B0C4B1);--rec:light-dark(#D9707E,#EDAFB8);
+  --hi:light-dark(rgba(255,255,255,.95),rgba(255,255,255,.07));--sh:light-dark(rgba(74,87,89,.13),rgba(0,0,0,.45));
+  --raise:0 1px 0 var(--hi) inset,0 1px 2px var(--sh),0 4px 12px var(--sh);
+  --press:inset 2px 3px 6px light-dark(rgba(74,87,89,.16),rgba(0,0,0,.4));
+  --inset:inset 2px 5px 10px light-dark(rgba(74,87,89,.10),rgba(0,0,0,.35))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.1;margin:0;font-weight:700}
+h1{font-size:clamp(32px,5vw,50px);letter-spacing:-.01em}
+h2{font-size:clamp(24px,3vw,32px)}
+p{margin:0}
+a{color:inherit}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin-inline:auto}
+.num{font-family:Montserrat,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 8px;margin:0 2px;border-radius:8px;background:var(--bg);
+  box-shadow:var(--raise);font:600 13px/1 Montserrat,system-ui,sans-serif;color:var(--ink);vertical-align:1px}
+code{font:14px/1.4 Consolas,ui-monospace,monospace;background:var(--well);box-shadow:var(--inset);padding:2px 8px;border-radius:25px;overflow-wrap:anywhere}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero p.lede{font-size:18px;color:var(--dim);margin-top:16px;max-width:34em}
+.meter{margin-top:28px;display:flex;align-items:center;gap:16px}
+.slot{flex:1;height:14px;border-radius:25px;background:var(--well);box-shadow:var(--inset);overflow:hidden}
+.fill{height:100%;width:0;border-radius:25px;background:linear-gradient(90deg,var(--sage),var(--accent));transition:width .4s ease-in-out}
+.count{font-size:15px;color:var(--dim);white-space:nowrap}
+.reset{border:0;border-radius:25px;background:var(--bg);box-shadow:var(--raise);color:var(--dim);font:inherit;font-size:14px;padding:10px 16px;min-height:44px;cursor:pointer;transition:background .4s ease-in-out}
+.reset:hover{background:var(--well)}
+.reset:active{box-shadow:var(--press)}
+.device{width:100%;height:auto;display:block;filter:drop-shadow(0 18px 30px light-dark(rgba(74,87,89,.16),rgba(0,0,0,.5)))}
+.device text{font-family:"Noto Sans TC",system-ui,sans-serif}
+.note{font-size:13px;color:var(--dim);margin-top:10px}
+
+/* stage nav */
+nav.scroll{display:flex;gap:10px;overflow-x:auto;padding:14px max(5vw,16px);border-block:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+nav.scroll a{flex:none;text-decoration:none;font-size:15px;padding:10px 16px;border-radius:25px;background:var(--bg);box-shadow:var(--raise);transition:background .4s ease-in-out}
+nav.scroll a:hover{background:var(--well)}
+nav.scroll a.done{box-shadow:var(--press);background:var(--well);color:var(--accent)}
+
+/* stages */
+section.stage{border-bottom:1px solid var(--line)}
+section.stage:nth-of-type(even){background:var(--panel)}
+.st{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(20px,4vw,56px)}
+.st header{display:flex;flex-direction:column;gap:14px}
+.cap{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;background:var(--bg);box-shadow:var(--raise);font:700 22px/1 Montserrat,sans-serif;color:var(--accent)}
+.st header p{color:var(--dim)}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+ol.steps li label{display:grid;grid-template-columns:32px minmax(0,1fr);gap:14px;align-items:start;padding:16px 18px;border-radius:18px;background:var(--bg);box-shadow:var(--raise);cursor:pointer;transition:background .4s ease-in-out,box-shadow .2s}
+ol.steps li label:hover{background:var(--well)}
+ol.steps input{appearance:none;width:28px;height:28px;margin:0;border-radius:50%;background:var(--well);box-shadow:var(--inset);display:grid;place-items:center;cursor:pointer}
+ol.steps input::after{content:"";width:9px;height:9px;border-radius:50%;background:transparent;transition:background .2s,box-shadow .2s}
+ol.steps input:checked::after{background:var(--accent);box-shadow:0 0 0 2px light-dark(rgba(114,148,117,.2),rgba(176,196,177,.25)),0 0 8px 2px var(--sage)}
+ol.steps input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+ol.steps li:has(input:checked) label{box-shadow:var(--press);background:var(--well)}
+ol.steps li:has(input:checked) b{color:var(--dim)}
+ol.steps b{display:block;font-size:17px;margin-bottom:4px}
+ol.steps span{display:block;color:var(--dim);font-size:15.5px}
+.tip{margin-top:18px;padding:16px 18px;border-radius:18px;background:var(--well);box-shadow:var(--inset);font-size:15px;color:var(--dim)}
+.tip strong{color:var(--ink)}
+.tip.rec{background:color-mix(in srgb,var(--blush) 22%,var(--bg))}
+
+/* shortcuts + claude */
+.keys{background:var(--peach)}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:24px}
+.k{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:18px;background:var(--bg);box-shadow:var(--raise)}
+.ask{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:24px}
+.ask div{padding:18px;border-radius:18px;background:var(--bg);box-shadow:var(--raise)}
+.ask b{display:block;margin-bottom:6px}
+.ask p{color:var(--dim);font-size:15px}
+.ask q{display:block;margin-top:10px;padding:10px 14px;border-radius:25px;background:var(--well);box-shadow:var(--inset);font-size:14.5px;quotes:"「" "」"}
+footer{padding:28px max(5vw,16px);color:var(--dim);font-size:14px}
+
+@media(max-width:820px){.hero,.st{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+
+<div class="band"><div class="wrap hero">
+  <div>
+    <h1>從零做一首阿卡貝拉，全程用 Loopstation</h1>
+    <p class="lede">一個人錄每個聲部，在剪輯台裡疊起來、對齊、剪、調音量，最後匯出直式音樂影片。照下面八個階段走，每做完一步就點一下打勾，進度會記在這個瀏覽器裡。</p>
+    <div class="meter">
+      <div class="slot" aria-hidden="true"><div class="fill" id="fill"></div></div>
+      <span class="count num" id="count">0 / 0</span>
+      <button class="reset" id="reset" type="button">全部重來</button>
+    </div>
+  </div>
+  <svg class="device" viewBox="0 0 640 400" role="img" aria-label="Loopstation 介面示意：上方按鍵、左側直式預覽、右側聲部軌道、下方走帶">
+    <defs>
+      <radialGradient id="dB" cx="50%" cy="28%" r="70%"><stop offset="0" stop-color="#FBE7EA"/><stop offset=".6" stop-color="#EDAFB8"/><stop offset="1" stop-color="#E39CA7"/></radialGradient>
+      <radialGradient id="dS" cx="50%" cy="28%" r="70%"><stop offset="0" stop-color="#EAF1EA"/><stop offset=".6" stop-color="#B0C4B1"/><stop offset="1" stop-color="#9CB39E"/></radialGradient>
+    </defs>
+    <rect x="6" y="6" width="628" height="388" rx="22" fill="#FFFFFF"/>
+    <rect x="6" y="6" width="628" height="44" rx="22" fill="#FCFBF9"/><rect x="6" y="34" width="628" height="16" fill="#FCFBF9"/>
+    <text x="28" y="34" font-size="14" font-weight="700" fill="#4A5759">我的第一首</text>
+    <rect x="262" y="16" width="26" height="26" rx="7" fill="#fff" stroke="#EEEBE5"/>
+    <circle cx="312" cy="29" r="14" fill="url(#dB)"/><circle cx="312" cy="29" r="5" fill="#fff" opacity=".9"/>
+    <text x="312" y="66" font-size="11" fill="#D9707E" text-anchor="middle">錄製 R</text>
+    <rect x="440" y="18" width="46" height="22" rx="11" fill="#F4F2EE"/><text x="463" y="33" font-size="11" fill="#4A5759" text-anchor="middle" font-family="Montserrat" font-weight="700">90</text>
+    <rect x="494" y="16" width="26" height="26" rx="7" fill="#F4F2EE"/><circle cx="514" cy="21" r="2.5" fill="#729475"/>
+    <rect x="528" y="16" width="26" height="26" rx="7" fill="#F4F2EE"/><circle cx="548" cy="21" r="2.5" fill="#729475"/>
+    <circle cx="600" cy="29" r="14" fill="url(#dS)"/>
+    <text x="600" y="66" font-size="11" fill="#729475" text-anchor="middle">匯出</text>
+    <!-- preview phone -->
+    <rect x="30" y="74" width="150" height="266" rx="18" fill="#14151A"/>
+    <rect x="38" y="82" width="88" height="110" rx="10" fill="#EDAFB8" opacity=".85"/>
+    <circle cx="82" cy="126" r="20" fill="#FCFBF9" opacity=".9"/><rect x="58" y="150" width="48" height="36" rx="16" fill="#FCFBF9" opacity=".9"/>
+    <rect x="130" y="82" width="42" height="52" rx="8" fill="#23262F"/><text x="151" y="114" font-size="12" fill="#F2C879" text-anchor="middle" font-family="Montserrat" font-weight="700">4/8</text>
+    <rect x="130" y="138" width="42" height="54" rx="8" fill="#B0C4B1"/>
+    <rect x="38" y="196" width="42" height="54" rx="8" fill="#9FB8E8"/><rect x="84" y="196" width="42" height="54" rx="8" fill="#F0C987"/><rect x="130" y="196" width="42" height="54" rx="8" fill="#23262F"/>
+    <rect x="38" y="254" width="42" height="54" rx="8" fill="#23262F"/><rect x="84" y="254" width="42" height="54" rx="8" fill="#23262F"/><rect x="130" y="254" width="42" height="54" rx="8" fill="#23262F"/>
+    <text x="105" y="358" font-size="11" fill="#7E8B8C" text-anchor="middle">主唱自動放大，其他聲部依序彈入</text>
+    <!-- tracks -->
+    <g font-size="11" fill="#4A5759">
+      <text x="206" y="100" font-weight="700">LEAD 主唱</text><text x="206" y="146" font-weight="700">BASS 低音</text>
+      <text x="206" y="192" font-weight="700">HARMONY 和聲</text><text x="206" y="238" font-weight="700">TOP 高音</text>
+    </g>
+    <line x1="300" y1="76" x2="300" y2="300" stroke="#EEEBE5"/>
+    <rect x="306" y="84" width="300" height="30" rx="8" fill="#EDAFB8" opacity=".45" stroke="#EDAFB8"/>
+    <rect x="346" y="130" width="260" height="30" rx="8" fill="#9FB8E8" opacity=".35" stroke="#9FB8E8"/>
+    <line x1="350" y1="145" x2="602" y2="145" stroke="#5E7FC0" stroke-width="1.5"/>
+    <rect x="380" y="176" width="110" height="30" rx="8" fill="#B0C4B1" opacity=".5" stroke="#9CB39E"/>
+    <rect x="490" y="176" width="110" height="30" rx="8" fill="#B0C4B1" opacity=".25" stroke="#9CB39E" stroke-dasharray="4 3"/>
+    <path d="M478 200 a6 6 0 1 1 6 -6" fill="none" stroke="#729475" stroke-width="2"/>
+    <rect x="430" y="222" width="176" height="30" rx="8" fill="#F0C987" opacity=".4" stroke="#F0C987"/>
+    <path d="M346 124 l5 5 -5 5 -5 -5z" fill="#5E7FC0"/>
+    <path d="M430 216 l5 5 -5 5 -5 -5z" fill="#D9A441"/>
+    <line x1="455" y1="76" x2="455" y2="300" stroke="#729475" stroke-width="2"/>
+    <path d="M449 76 h12 l-6 8z" fill="#729475"/>
+    <text x="352" y="126" font-size="10.5" fill="#4A6FB8">進場點</text>
+    <text x="500" y="172" font-size="10.5" fill="#729475">循環握把拉出的重複</text>
+    <text x="500" y="128" font-size="10.5" fill="#4A6FB8">音量線</text>
+    <rect x="206" y="262" width="400" height="34" rx="12" fill="none" stroke="#DEDBD2" stroke-dasharray="5 4"/>
+    <text x="406" y="283" font-size="11" fill="#7E8B8C" text-anchor="middle">拖影片進來，或在空白處錄新聲部</text>
+    <!-- transport -->
+    <rect x="6" y="330" width="628" height="64" fill="#FCFBF9"/><rect x="6" y="372" width="628" height="22" rx="22" fill="#FCFBF9"/>
+    <circle cx="232" cy="362" r="16" fill="#fff" stroke="#EEEBE5"/><path d="M227 354 l12 8 -12 8z" fill="#4A5759"/>
+    <rect x="258" y="348" width="104" height="28" rx="14" fill="#F4F2EE"/><text x="310" y="367" font-size="13" fill="#4A5759" text-anchor="middle" font-family="Montserrat" font-weight="700">00:12.40</text>
+    <rect x="376" y="349" width="26" height="26" rx="7" fill="#F4F2EE"/><circle cx="396" cy="354" r="2.5" fill="#729475"/>
+    <rect x="500" y="360" width="100" height="5" rx="3" fill="#F4F2EE"/><rect x="540" y="352" width="10" height="20" rx="3" fill="#fff" stroke="#DEDBD2"/>
+  </svg>
+</div></div>
+
+<nav class="scroll" id="nav" aria-label="階段">
+  <a href="#prep">準備</a><a href="#open">開台</a><a href="#lead">錄主唱</a><a href="#stack">疊聲部</a>
+  <a href="#align">對齊進場</a><a href="#cut">剪接循環</a><a href="#mix">音量平衡</a><a href="#export">匯出檢查</a>
+</nav>
+
+<section class="stage band" id="prep"><div class="wrap st">
+  <header><div class="cap num">1</div><h2>先在紙上排好聲部，再開錄</h2>
+    <p>剪輯台很好改，但唱錯的音改不了。先決定誰唱什麼、什麼時候進場。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-prep-1"><span><b>列出聲部</b><span>例如主唱、低音、次低音、和聲、中音、高音。一個人最多排 8 格最好看。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-prep-2"><span><b>寫下每個聲部的進場時刻</b><span>誰從第一拍就在、誰在副歌才進來。影片裡的格子會照這個順序一個個彈出來。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-prep-3"><span><b>確定速度（BPM）</b><span>不知道就用手機節拍器 app 對著原曲打拍子。節拍器之後全程跟這個數字。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-prep-4"><span><b>準備耳機和直式鏡頭</b><span>錄音一定戴耳機：節拍器和已錄好的聲部只從耳機出來，不會被錄進去。手機或鏡頭直拿，臉放在畫面中上方。</span></span></label></li>
+  </ol>
+  <div class="tip"><strong>第一個錄進來的聲部會自動變成大格主唱。</strong> 所以先錄主唱，或你最想放大的那一支。之後想換主唱，請 Claude 幫你改。</div></div>
+</div></section>
+
+<section class="stage band" id="open"><div class="wrap st">
+  <header><div class="cap num">2</div><h2>打開剪輯台，建專案，校準一次延遲</h2>
+    <p>Loopstation 只跑在你的電腦上，錄音不會上傳到任何地方。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-open-1"><span><b>雙擊 <code>Loopstation.cmd</code></b><span>瀏覽器會自動打開 <code>http://127.0.0.1:8765</code>。也可以在資料夾裡執行 <code>.\mvk loopstation</code>。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-open-2"><span><b>建新專案</b><span>點左上角專案名稱，選單最下面按 ＋，輸入歌名後按 <kbd>Enter</kbd>。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-open-3"><span><b>填 BPM，打開節拍器</b><span>右上角內凹的小窗填速度；旁邊的節拍器鍵按下去會陷住並亮綠燈。吸附鍵預設就亮著。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-open-4"><span><b>延遲校準（只做一次）</b><span>先拔掉耳機、用喇叭，麥克風靠近喇叭，按下延遲校準鍵。它會放 4 聲滴答自己量，旁邊出現幾 ms 就完成，之後戴回耳機。</span></span></label></li>
+  </ol>
+  <div class="tip">校準是為了讓錄進來的聲音和伴奏對得上拍。換了麥克風、音效卡或藍牙耳機，就再校準一次。</div></div>
+</div></section>
+
+<section class="stage band" id="lead"><div class="wrap st">
+  <header><div class="cap num">3</div><h2>錄第一軌：主唱</h2>
+    <p>從頭錄最省事，播放頭停在哪裡，錄音就從哪裡開始。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-lead-1"><span><b>按 <kbd>Home</kbd> 回到開頭</b><span>確認時間碼小窗顯示 00:00.00。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-lead-2"><span><b>按粉紅色錄製圓鍵（或 <kbd>R</kbd>）</b><span>跳出兩個圓鍵：攝影機＝錄影加錄音，麥克風＝只錄音。第一次使用瀏覽器會問要不要允許使用鏡頭和麥克風。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-lead-3"><span><b>跟著倒數開唱</b><span>有填 BPM 時會先數一小節的拍子；沒填就數 3 秒。錄影時左邊預覽會直接看到鏡頭畫面，錄製鍵會呼吸發光。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-lead-4"><span><b>唱完再按一次 <kbd>R</kbd> 停止</b><span>檔案會自動轉檔，時間軸上出現第一條聲部，預覽變成大格主唱。</span></span></label></li>
+  </ol>
+  <div class="tip"><strong>已經有錄好的影片？</strong> 直接把檔案拖進視窗，或按頂列的匯入鍵。拖到某一軌上會加進那一軌，拖到空白處會變成新聲部；一次拖好幾支，每支各成一個聲部。</div></div>
+</div></section>
+
+<section class="stage band" id="stack"><div class="wrap st">
+  <header><div class="cap num">4</div><h2>一層一層疊上其他聲部</h2>
+    <p>錄每個新聲部時，耳機裡會同步播出已錄好的部分，跟著唱就好。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-stack-1"><span><b>點時間軸下方的空白處</b><span>這樣不會選到任何軌道，下一次錄音才會變成「新聲部」。如果選著某一軌再錄，會錄進那一軌，適合重錄一段。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-stack-2"><span><b>把播放頭放到這個聲部要開始的地方</b><span>點時間軸或拖上方的尺都可以。低音從頭就在，就放 0；和聲在副歌才進，可以從副歌前一點開始錄。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-stack-3"><span><b>錄製 → 唱 → 停止</b><span>每錄完一支就多一條聲部，預覽裡多一格。一次只專心唱好一個聲部。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-stack-4"><span><b>雙擊軌道名稱改成聲部名</b><span>上格填英文（例如 BASS），下格填中文（例如 低音），按 <kbd>Enter</kbd>。這個名字會出現在影片的小標籤上。</span></span></label></li>
+  </ol>
+  <div class="tip rec">不滿意某個聲部：軌道頭的垃圾桶連點兩下（3 秒內）就刪除。按錯了就用 <kbd>Ctrl</kbd><kbd>Z</kbd> 復原。</div></div>
+</div></section>
+
+<section class="stage band" id="align"><div class="wrap st">
+  <header><div class="cap num">5</div><h2>對齊拍子，決定每個格子何時彈出</h2>
+    <p>聲音對不對拍、畫面何時出現，是兩件分開的事，分別調。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-align-1"><span><b>拖片段左右移動</b><span>按住片段中間拖。吸附開著時，會黏到播放頭、其他片段的頭尾和拍點；拖的時候按住 <kbd>Alt</kbd> 可以暫時不黏，微調用。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-align-2"><span><b>放大看細節</b><span><kbd>Ctrl</kbd>＋滾輪縮放、<kbd>Shift</kbd>＋滾輪左右捲，或按 <kbd>+</kbd> <kbd>−</kbd>，也可以用右下角的推桿。看波形的起音對齊最準。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-align-3"><span><b>拖菱形調整進場點</b><span>每條軌道左上的小菱形，是這個聲部的格子在影片裡彈出的時刻。放在這個聲部第一個音的位置，聲音會比畫面早一點點淡入，聽起來最自然。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-align-4"><span><b>按 <kbd>Space</kbd> 從頭聽一次</b><span>邊聽邊看預覽：格子是不是在對的字、對的拍上彈出來。</span></span></label></li>
+  </ol>
+  <div class="tip">耳朵對不準時，請 Claude 用歌詞的某個字或換音點幫你精準對齊，例如：「低音跟主唱的第二句第一個字一起進」。</div></div>
+</div></section>
+
+<section class="stage band" id="cut"><div class="wrap st">
+  <header><div class="cap num">6</div><h2>剪掉多餘的，重複的段落用循環</h2>
+    <p>重複的低音線或節奏型只要錄一次，拉出循環就好。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-cut-1"><span><b>裁頭尾：拖片段左右邊緣</b><span>游標變成左右箭頭時拖曳，就能把開頭的吸氣聲、結尾的雜音剪掉。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-cut-2"><span><b>切開：播放頭停好，按 <kbd>S</kbd></b><span>選中的片段會在播放頭處切成兩段，各自可以移動或刪除（<kbd>Delete</kbd>）。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-cut-3"><span><b>循環：拉片段右下角的 ⟲ 握把</b><span>往右拉，片段就照原樣一遍遍重複。適合四小節一輪的低音或 beatbox。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-cut-4"><span><b>反覆聽同一段：按 <kbd>L</kbd></b><span>走帶上的循環鍵會陷住亮燈。有選中的片段就只重複那一段，沒選就整首重複，方便抓細節。</span></span></label></li>
+  </ol></div>
+</div></section>
+
+<section class="stage band" id="mix"><div class="wrap st">
+  <header><div class="cap num">7</div><h2>用百分比調出平衡，主唱在最前面</h2>
+    <p>音量都用「大聲幾 %、小聲幾 %」記錄，每次調整都疊在目前的音量上，而且留下紀錄。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-mix-1"><span><b>上下拖片段裡的水平細線</b><span>往上變大聲、往下變小聲，拖的時候會顯示 +30%、−20% 這樣的數字。軌道頭右邊會顯示目前的音量。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-mix-2"><span><b>雙擊細線回到 100%</b><span>調亂了就一鍵歸零重來。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-mix-3"><span><b>用靜音和獨奏逐一檢查</b><span>喇叭鍵＝靜音（<kbd>M</kbd>，亮粉紅燈），耳機鍵＝獨奏（亮綠燈）。一個一個獨奏聽，找出走音或雜音的聲部。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-mix-4"><span><b>平衡的順序</b><span>先讓低音穩穩撐住，再把主唱調到最清楚，最後把和聲收到「聽得到但不搶」。</span></span></label></li>
+  </ol>
+  <div class="tip">剪輯台裡聽到的是快速清理過的預覽音。匯出時才會正式混音：降噪、EQ、壓縮、殘響，響度統一到 −14 LUFS，所以成品會比預覽更乾淨飽滿。</div></div>
+</div></section>
+
+<section class="stage band" id="export"><div class="wrap st">
+  <header><div class="cap num">8</div><h2>先出草稿聽，滿意再正式匯出</h2>
+    <p>草稿大約 30 秒就好，正式版大約 1 分鐘（以 30 秒、8 軌的歌來算）。</p></header>
+  <div><ol class="steps">
+    <li><label><input type="checkbox" id="c-exp-1"><span><b>按閃電鍵出快速草稿</b><span>畫質較低、每秒 15 格，只是用來確認整體。完成時檔名結尾會是 <code>_draft</code>。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-exp-2"><span><b>看三個時刻</b><span>第一個和聲進場那一刻、歌曲中段、全員到齊（標題格顯示 8/8）的時候。確認臉沒被裁到、格子在對的時間彈出。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-exp-3"><span><b>耳機和喇叭各聽一次</b><span>耳機聽細節和雜音，喇叭聽整體平衡。</span></span></label></li>
+    <li><label><input type="checkbox" id="c-exp-4"><span><b>按綠色圓鍵正式匯出</b><span>外圈會跑進度，完成後亮綠色。影片存在 <code>projects\歌名\renders\</code>。</span></span></label></li>
+  </ol></div>
+</div></section>
+
+<section class="band keys" id="keys"><div class="wrap">
+  <h2>八個常用快捷鍵</h2>
+  <div class="kgrid">
+    <div class="k"><span>播放／暫停</span><kbd>Space</kbd></div>
+    <div class="k"><span>回到開頭</span><kbd>Home</kbd></div>
+    <div class="k"><span>錄製／停止</span><kbd>R</kbd></div>
+    <div class="k"><span>在播放頭切開</span><kbd>S</kbd></div>
+    <div class="k"><span>刪除片段</span><kbd>Delete</kbd></div>
+    <div class="k"><span>循環播放</span><kbd>L</kbd></div>
+    <div class="k"><span>靜音選中的軌</span><kbd>M</kbd></div>
+    <div class="k"><span>復原／重做</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> <kbd>Ctrl</kbd><kbd>Y</kbd></span></div>
+  </div>
+</div></section>
+
+<section class="band" id="claude"><div class="wrap">
+  <h2>這些事直接說給 Claude 聽</h2>
+  <p class="note" style="font-size:16px">剪輯台負責「動手」；下面這些用說的比較快，Claude 會改專案設定，並把理由記下來。</p>
+  <div class="ask">
+    <div><b>換主唱或版面</b><p>不想讓第一軌當主唱，或想要沒有大格的平均版面。</p><q>把 TOP 改成主唱，用平均格子版面</q></div>
+    <div><b>口語調音量</b><p>用你自己的話說要多大聲，會換算成百分比疊上去。</p><q>低音大聲 50%，和聲小聲 30%</q></div>
+    <div><b>套混音風格</b><p>內建五種：阿卡貝拉、主唱突出、厚低音、乾聲近距離、大廳殘響。</p><q>這首用主唱突出的混音</q></div>
+    <div><b>精準對齊</b><p>依歌詞的字或換音點對拍，比用眼睛看波形更準。</p><q>和聲在第二段主歌的第一個字進場</q></div>
+    <div><b>交片前檢查</b><p>抽出關鍵時刻的畫面給你看，確認臉、格子、標籤都沒問題。</p><q>幫我抽三張畫面檢查</q></div>
+  </div>
+</div></section>
+
+<footer><div class="wrap">畫面裡的專案名稱與數字只是示意。這頁的打勾進度只存在你目前用的瀏覽器裡。</div></footer>
+
+<script>
+{
+  const boxes = [...document.querySelectorAll('ol.steps input')];
+  const fill = document.getElementById('fill'), count = document.getElementById('count');
+  const KEY = 'acapella-workflow-v1';
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { saved = {}; }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} };
+  const sync = () => {
+    const done = boxes.filter((b) => b.checked).length;
+    fill.style.width = (done / boxes.length * 100) + '%';
+    count.textContent = done + ' / ' + boxes.length;
+    for (const a of document.querySelectorAll('#nav a')) {
+      const sec = document.querySelector(a.getAttribute('href'));
+      const bs = [...sec.querySelectorAll('ol.steps input')];
+      a.classList.toggle('done', bs.length > 0 && bs.every((b) => b.checked));
+    }
+  };
+  for (const b of boxes) {
+    b.checked = !!saved[b.id];
+    b.addEventListener('change', () => { saved[b.id] = b.checked; save(); sync(); });
+  }
+  document.getElementById('reset').addEventListener('click', () => {
+    saved = {}; save();
+    for (const b of boxes) b.checked = false;
+    sync();
+  });
+  sync();
+}
+</script>
+</body>
+</html>

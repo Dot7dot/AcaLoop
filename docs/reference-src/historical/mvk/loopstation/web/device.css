@@ -1,0 +1,66 @@
+/*
+ * HISTORICAL: Recovered from the Claude Code transcript of session "Loopstation 系統規劃" (2026-12-13/14).
+ * The lead's first draft of device.css (physical-key styles). A sub-agent rewrote it; only the final
+ * header line is known: "/* device tokens (key-hover, led*, glow-*, dome-*, sh-dome, sh-slot, t-soft, ease-soft) live in defaults.json */".
+ */
+/* device.css — physical controls: icon keys (.ib), round keys (.round), export ring, transport deck, fader.
+   Loaded after app.css. Every value comes from /tokens.css. Surfaces, fields, menus live in app.css. */
+
+/* ---------------------------------------------------------------- icon keys */
+.ib {
+  display: inline-grid; place-items: center; flex: none;
+  width: calc(var(--icon) + var(--s3)); height: calc(var(--icon) + var(--s3));
+  padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.ib:hover { color: var(--text); background: var(--raised); }
+.ib.on { color: var(--accent); }
+.ib:disabled { opacity: .35; cursor: default; background: transparent; }
+.ib.sm { width: calc(var(--icon) + var(--s1)); height: calc(var(--icon) + var(--s1)); }
+.ib.sm .ic { width: calc(var(--icon) * .8); height: calc(var(--icon) * .8); }
+.ib.lat { width: auto; min-width: calc(var(--icon) + var(--s3)); padding: 0 var(--s1); display: inline-flex; gap: var(--s1); }
+#lat-ms { font-size: var(--fs-xs); color: var(--text-dim); }
+#lat-ms:empty { display: none; }
+.ib.busy { color: var(--accent); animation: pulse calc(var(--t-pop) * 3) var(--ease) infinite alternate; }
+.rec.live { color: var(--rec); }
+.head .trash.armed { color: var(--rec); background: color-mix(in srgb, var(--rec) 18%, transparent); }
+
+/* ---------------------------------------------------------------- round keys */
+.round {
+  display: inline-grid; place-items: center; width: calc(var(--icon) * 2.4); height: calc(var(--icon) * 2.4);
+  border: var(--lw) solid var(--line-strong); border-radius: var(--r-pill); background: var(--raised);
+  color: var(--text); cursor: pointer; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.round:hover { border-color: var(--accent); color: var(--accent); }
+.round.big { width: calc(var(--icon) * 3.2); height: calc(var(--icon) * 3.2); color: var(--rec); }
+.round.big .ic { width: calc(var(--icon) * 1.4); height: calc(var(--icon) * 1.4); }
+
+/* ---------------------------------------------------------------- export key + progress ring */
+.exp { position: relative; }
+.exp .ring {
+  position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); pointer-events: none;
+  fill: none; stroke: var(--accent); stroke-width: var(--icon-lw); stroke-dasharray: 100; stroke-dashoffset: 100;
+  opacity: 0; transition: opacity var(--t-mid) var(--ease), stroke-dashoffset var(--t-mid) var(--ease);
+}
+.exp.running .ring { opacity: 1; }
+.exp.done { color: var(--ok); }
+.exp.err { color: var(--rec); }
+
+/* ---------------------------------------------------------------- transport deck */
+#transport {
+  display: flex; align-items: center; gap: var(--s1); padding: 0 var(--s3);
+  background: var(--panel); border-top: var(--lw) solid var(--line);
+}
+#transport .play { color: var(--text); }
+.tc { min-width: calc(var(--s5) * 4); text-align: center; font-size: var(--fs-md); color: var(--text); }
+.sep { width: var(--lw); height: var(--s5); margin: 0 var(--s2); background: var(--line); }
+.grow { flex: 1; }
+.slider { -webkit-appearance: none; appearance: none; width: calc(var(--head-w) * .9); height: var(--s4); background: transparent; cursor: pointer; }
+.slider::-webkit-slider-runnable-track { height: var(--lw); background: var(--line-strong); }
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: var(--s3); height: var(--s3); margin-top: calc(var(--s3) / -2);
+  border-radius: var(--r-pill); background: var(--text); transition: background var(--t-fast) var(--ease);
+}
+.slider:hover::-webkit-slider-thumb { background: var(--accent); }
+.slider::-moz-range-track { height: var(--lw); background: var(--line-strong); }
+.slider::-moz-range-thumb { width: var(--s3); height: var(--s3); border: 0; border-radius: var(--r-pill); background: var(--text); }

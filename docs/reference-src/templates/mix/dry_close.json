@@ -1,0 +1,3 @@
+{"_doc": "Dry close-mic: stronger denoise, no room.", "icon": "dry",
+ "mix": {"lufs": -14, "tp": -1.5, "denoise": -25, "room": ""},
+ "tracks": {"*": {"hp": 80}}}

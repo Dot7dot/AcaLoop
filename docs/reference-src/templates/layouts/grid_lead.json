@@ -1,0 +1,3 @@
+{"_doc": "Lead full screen, shrinks into a 2x2 block when the 2nd voice enters; title tile at row 0 col 2; 7 voice cells.",
+ "icon": "grid-lead",
+ "layout": {"template": "grid_lead", "cols": 3, "rows": 4, "margin": 12, "radius": 30, "lead": [0, 0, 2, 2], "tile": [0, 2]}}

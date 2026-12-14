@@ -1,0 +1,6 @@
+// PARTIAL: Recovered from the Claude Code transcript of session "Loopstation 系統規劃" (2026-12-13/14).
+// Only the lines that appeared in file reads / grep output are kept, at their original line numbers;
+// gaps are marked "... not recovered ...". Lines may come from slightly different moments of the session.
+// ... [lines 1-58 not recovered] ...
+// mirror of schema.frame_source: sounding clip, else hold last frame of previous clip, else first frame of next.
+// ... [rest of file not recovered] ...
