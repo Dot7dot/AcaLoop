@@ -255,6 +255,151 @@ try {
   await page.click('#btn-loop');
   log('loop this range sets loop 2-4 s');
 
+  /* ---- selected-clip gestures, ruler bands, seek beyond the end, lane reachability (3 viewports) ---- */
+  const reset = async () => {
+    await S(() => { const a = window.__acaloop; a.S.range = null; a.S.sel = { track: null, clip: null }; a.S.playhead = 0; a.S.view.pps = 30; a.S.view.t0 = -0.5; a.S.loop = false; a.timeline.scroll.scrollTop = 0; a.timeline.dirty = true; });
+    await page.waitForTimeout(300);
+  };
+  const clipOf = async (i) => (await proj())[i].clips[0];
+  const selectLane = async (i) => { const q = await lanePt(i, 2.5, 22); await tap(q.x, q.y); assert(await S((i) => window.__acaloop.S.sel.track === window.__acaloop.S.project.tracks[i].key && !!window.__acaloop.S.sel.clip, i), 'clip on lane ' + i + ' selected'); };
+  const hasMenu = () => S(() => !!document.querySelector('#ctx-menu.in'));
+
+  for (const vp of [{ width: 390, height: 780 }, { width: 375, height: 667 }, { width: 412, height: 915 }]) {
+    const tag = `${vp.width}x${vp.height}`;
+    await page.setViewportSize(vp);
+    await page.waitForTimeout(500);
+    await reset();
+
+    /* ruler geometry: tall enough, with a scrub band >= 32 px below the bar numbers */
+    const rh = await S(() => window.__acaloop.timeline.rulerEl.getBoundingClientRect().height);
+    assert(rh >= 56, `${tag}: ruler is >= 56 px tall (${rh})`);
+
+    /* vertical swipe starting on a SELECTED clip scrolls the list and leaves the clip alone */
+    await selectLane(0);
+    const c0 = await clipOf(0);
+    let q = await lanePt(0, 2.5, 22);
+    await gesture([{ x: q.x, y: q.y + 30 }], [{ x: q.x + 4, y: q.y - 140 }]);
+    let v = await view();
+    const c1 = await clipOf(0);
+    assert(v.top > 40, `${tag}: vertical swipe on a selected clip scrolled the list (${v.top})`);
+    assert(c1.at === c0.at && (await proj())[0].clips.length === 1, `${tag}: the selected clip did not move on a vertical swipe`);
+    log(`${tag}: vertical swipe on a selected clip scrolls the list by ${v.top.toFixed(0)} px, clip untouched`);
+    await S(() => { window.__acaloop.timeline.scroll.scrollTop = 0; });
+    await page.waitForTimeout(150);
+
+    /* horizontal drag on the selected clip moves it (no scroll) */
+    q = await lanePt(0, 2.5, 22);
+    await gesture([q], [{ x: q.x + 60, y: q.y + 3 }]);
+    const c2 = await clipOf(0);
+    assert(c2.at > c0.at + 1.2 && c2.at < c0.at + 3.3, `${tag}: horizontal drag moved the clip by ~2 s (${c0.at} -> ${c2.at})`);
+    assert((await view()).top < 2, `${tag}: horizontal move did not scroll`);
+    await page.click('#btn-undo'); await page.waitForTimeout(200);
+    assert((await clipOf(0)).at === c0.at, `${tag}: undo restored the clip`);
+    log(`${tag}: horizontal drag moves the selected clip (${c0.at} -> ${c2.at.toFixed(2)})`);
+
+    /* cross-lane move, variant 1: hold 350 ms (free move armed), then drag down one lane */
+    await selectLane(0);
+    q = await lanePt(0, 2.5, 22);
+    const tgt = await lanePt(1, 2.5, 22);
+    await gesture([q], [{ x: q.x, y: tgt.y }], { hold: 350 });
+    let pr = await proj();
+    assert(pr[0].clips.length === 0 && pr[1].clips.some((c) => c.id === c0.id), `${tag}: hold + drag moved the clip to lane 2`);
+    assert(!(await hasMenu()), `${tag}: no context menu after hold + drag`);
+    assert((await view()).top < 2, `${tag}: free move did not scroll the list`);
+    await page.click('#btn-undo'); await page.waitForTimeout(200);
+    pr = await proj();
+    assert(pr[0].clips.some((c) => c.id === c0.id), `${tag}: undo moved it back to lane 1`);
+    log(`${tag}: 250 ms hold + drag moves the clip across lanes`);
+
+    /* cross-lane move, variant 2: start horizontally, then continue vertically */
+    await selectLane(0);
+    q = await lanePt(0, 2.5, 22);
+    await send('touchStart', [q]); await page.waitForTimeout(40);
+    for (let i = 1; i <= 6; i++) { await send('touchMove', [{ x: q.x + i * 4, y: q.y }]); await page.waitForTimeout(16); }
+    for (let i = 1; i <= 8; i++) { await send('touchMove', [{ x: q.x + 24, y: q.y + (tgt.y - q.y) * i / 8 }]); await page.waitForTimeout(16); }
+    await send('touchEnd', []); await page.waitForTimeout(200);
+    pr = await proj();
+    assert(pr[1].clips.some((c) => c.id === c0.id), `${tag}: horizontal-then-vertical drag changed lane`);
+    await page.click('#btn-undo'); await page.waitForTimeout(200);
+
+    /* a stationary press (700 ms) on the selected clip still opens the clip menu */
+    await selectLane(0);
+    q = await lanePt(0, 2.5, 22);
+    await longPress(q.x, q.y, 700);
+    assert(await hasMenu(), `${tag}: long press on the selected clip opens the menu`);
+    assert((await clipOf(0)).at === c0.at, `${tag}: the menu press did not move the clip`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    log(`${tag}: a 0.7 s still press on the selected clip opens the menu`);
+
+    /* ruler scrub band: a drag starting below the bar numbers moves the playhead; the bar band does not */
+    await reset();
+    const sb = await rulerPt(2, 44), se = await rulerPt(5, 44);
+    await gesture([sb], [se], { steps: 10 });
+    let ph = await S(() => window.__acaloop.S.playhead);
+    assert(near(ph, 5, 0.3), `${tag}: ruler scrub band drag moved the playhead to ~5 s (${ph})`);
+    assert((await range()) === null, `${tag}: scrubbing did not select bars`);
+    // grab the playhead head inside the bar band
+    const hb = await rulerPt(5, 8), he = await rulerPt(3, 8);
+    await gesture([hb], [he], { steps: 10 });
+    ph = await S(() => window.__acaloop.S.playhead);
+    assert(near(ph, 3, 0.3) && (await range()) === null, `${tag}: dragging the playhead head scrubs even in the bar band (${ph})`);
+    log(`${tag}: scrub band and playhead head both scrub; no accidental bar selection`);
+
+    /* long press on a bar number opens the range menu for that bar */
+    await reset();
+    const bn = await rulerPt(3.0, 10);
+    await longPress(bn.x, bn.y, 700);
+    await page.waitForSelector('#ctx-menu.in');
+    r = await range();
+    const items2 = await S(() => [...document.querySelectorAll('#ctx-menu button')].map((b) => b.textContent));
+    assert(r && r.n0 === 1 && r.n1 === 1, `${tag}: long press selected bar 2 (${JSON.stringify(r)})`);
+    assert(['複製此段', '剪下此段', '刪除此段', '在小節線切開', '循環播放此段'].every((l) => items2.includes(l)), `${tag}: range menu from a bar number: ` + JSON.stringify(items2));
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    await S(() => { window.__acaloop.S.range = null; });
+    log(`${tag}: long press on a bar number opens the range menu`);
+
+    /* every lane can be long-pressed while a clip is selected (scrolling the list when needed) */
+    await reset();
+    const nl = await S(() => window.__acaloop.S.project.tracks.length);
+    for (let i = 0; i < nl; i++) {
+      await S((i) => { const a = window.__acaloop; a.timeline.scroll.scrollTop = Math.max(0, i * a.timeline.laneH - 20); }, i);
+      await page.waitForTimeout(200);
+      await selectLane(i);
+      const lp = await lanePt(i, 7.5, 40);
+      const free = await S(({ x, y }) => { const e = document.elementFromPoint(x, y); return e && e.id; }, lp);
+      assert(free === 'lanes', `${tag}: lane ${i + 1} is not covered by the toolbar (element: ${free})`);
+      await longPress(lp.x, lp.y, 700);
+      assert(await hasMenu(), `${tag}: long press on lane ${i + 1} opens the lane menu`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    }
+    log(`${tag}: all ${nl} lanes can be long-pressed with a clip selected`);
+  }
+
+  /* seek beyond the song end, then paste from the toolbar */
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(400);
+  await reset();
+  await S(() => { const a = window.__acaloop; a.S.view.pps = 10; a.S.view.t0 = -0.5; a.timeline.dirty = true; });
+  await page.waitForTimeout(200);
+  const lim = await S(() => { const tl = window.__acaloop.timeline; return { far: tl.seekRef(1e6), end: 5 + 1.9 }; });
+  assert(lim.far > lim.end + 20, `playhead limit leaves room beyond the end (${lim.far})`);
+  await selectLane(2);
+  await page.keyboard.press('Control+c');
+  await page.waitForTimeout(150);
+  const s0 = await rulerPt(1, 44), s1 = await rulerPt(20, 44);
+  await gesture([s0], [s1], { steps: 12 });
+  const ph2 = await S(() => window.__acaloop.S.playhead);
+  assert(near(ph2, 20, 0.5), `scrubbed beyond the song end (${ph2})`);
+  await page.click('#cb-paste');
+  await page.waitForTimeout(300);
+  const pr = await proj();
+  const pasted = pr[2].clips.find((c) => c.at > 10);
+  assert(pasted && near(pasted.at, ph2, 0.5), 'toolbar paste landed beyond the end at the playhead: ' + JSON.stringify(pr[2].clips.map((c) => c.at)));
+  log(`seek to ${ph2.toFixed(1)} s (song ends at 6.9 s), toolbar paste landed at ${pasted.at.toFixed(2)} s`);
+  await page.click('#btn-undo'); await page.waitForTimeout(250);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(300);
+
   /* ---- screenshot: bars + range toolbar, selected track clip ---- */
   await S(() => { const a = window.__acaloop; a.S.playhead = 0; a.S.view.pps = 30; a.S.view.t0 = -0.5; a.S.sel = { track: null, clip: null }; a.timeline.scroll.scrollTop = 0; a.timeline.dirty = true; });
   rp = await rulerPt(5.0);

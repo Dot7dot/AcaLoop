@@ -147,3 +147,10 @@ test('schema: new projects store beatsPerBar 4; old projects migrate from beats'
   const bare = normalize({ ...newProject({}), tempo: { bpm: 100 } });
   assert.equal(bare.tempo.beatsPerBar, 4);
 });
+
+test('seekLimit leaves room past the song end and the last clip', async () => {
+  const { seekLimit } = await import('../js/core/bars.js');
+  const mk = (bpm) => ({ timing: { r0: 0, end_card: 1.9, music_end: null }, tempo: { bpm }, tracks: [{ mute: false, clips: [{ at: 1, in: 0, out: 4, loops: 1 }] }, { mute: true, clips: [{ at: 20, in: 0, out: 2, loops: 1 }] }] });
+  assert.equal(seekLimit(mk(0)), 22 + 30); // muted clip still counts
+  assert.equal(seekLimit(mk(120)), 22 + 32); // 16 bars of 2 s
+});

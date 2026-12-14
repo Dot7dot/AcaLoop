@@ -123,7 +123,7 @@ body.recording #preview-frame { animation: frame-breathe 1.6s ease-in-out infini
 
 #empty-hint { position: absolute; left: var(--head-w); right: 0; top: calc(var(--ruler-h) + 10px); height: 120px; margin: 0 var(--s3); border-radius: var(--r-lg); background: var(--sunken); box-shadow: var(--sh-inset); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--text-dim); pointer-events: none; }
 #empty-hint p { margin: 0; font-size: var(--fs-sm); }
-#clipbar { position: absolute; right: var(--s2); bottom: var(--s2); display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--sh-float); z-index: 6; }
+#clipbar { position: relative; flex: none; align-self: flex-end; margin: 0 var(--s2) var(--s2) 0; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--sh-float); z-index: 6; }
 #clipbar .lcd { height: 36px; min-width: 44px; padding: 0 8px; }
 #clipbar .key.paste { width: auto; padding: 0 12px; gap: 4px; font-weight: 600; font-size: var(--fs-sm); }
 #clipbar .key.paste .ic { width: 20px; height: 20px; }
@@ -216,7 +216,7 @@ input.field { width: 100%; height: var(--hit); padding: 0 var(--s3); border: 0; 
 }
 
 /* bar-range toolbar (shown while a bar range is selected) */
-#rangebar { position: absolute; left: var(--s2); right: var(--s2); bottom: var(--s2); z-index: 7; padding: 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--sh-float); }
+#rangebar { position: relative; flex: none; margin: 0 var(--s2) var(--s2); z-index: 7; padding: 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--sh-float); }
 #rb-label { padding: 2px 10px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #rangebar .rb-row { display: flex; gap: 3px; }
 #rangebar .key { flex: 1 1 0; min-width: var(--hit); padding: 0 2px; font-size: var(--fs-sm); font-weight: 600; }
