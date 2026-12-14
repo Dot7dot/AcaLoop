@@ -2,7 +2,7 @@
 // number of beats per bar lives in project.tempo.beatsPerBar so it could become configurable later.
 // Bars are anchored at tempo.anchor (0 = song time 0, which is also where the metronome and the
 // recorder's count-in put the downbeat), so bar 1 always lines up with the metronome accent.
-import { r4, newId, clipEnd, splitClip } from './time.js';
+import { C, r4, newId, clipEnd, splitClip, musicEnd } from './time.js';
 
 const EPS = 1e-4;
 export const DEFAULT_BEATS_PER_BAR = 4;
@@ -15,6 +15,18 @@ const anchorOf = (tempo) => tempo.anchor || 0;
 
 /** Start time (s) of bar index n (0-based: index 0 is bar number 1). */
 export const barStart = (tempo, n) => anchorOf(tempo) + n * barDur(tempo);
+/**
+ * Furthest song time the playhead may be moved to by hand: past both the song end (plus end card) and the last
+ * clip end, with 16 bars of room (30 s without a BPM) so there is always somewhere to paste or append.
+ * Playback itself still stops at musicEnd + end card.
+ */
+export function seekLimit(project) {
+  let end = musicEnd(project) + (project.timing.end_card ?? C.endCard);
+  for (const tr of project.tracks) for (const c of tr.clips || []) end = Math.max(end, clipEnd(c));
+  const pad = hasBars(project.tempo) ? 16 * barDur(project.tempo) : 30;
+  return r4(end + pad);
+}
+
 /** 0-based index of the bar containing time t (negative before the anchor). */
 export const barIndexAt = (tempo, t) => Math.floor((t - anchorOf(tempo)) / barDur(tempo) + 1e-9);
 

@@ -2,7 +2,7 @@
 import { S, edit, beginDrag, touch, endDrag, on, emit, track, selClip } from '../state.js';
 import { media } from '../media.js';
 import { C, r4, clamp, clipEnd, clipLen, span, trackEnter, trackGainLin, volMult, applyPercent, pctBetween, fmtPct, beatGrid, musicEnd } from '../core/time.js';
-import { hasBars, barLines, barIndexAt, gridLevel, gridTargets } from '../core/bars.js';
+import { hasBars, barLines, barIndexAt, barStart, gridLevel, gridTargets, seekLimit } from '../core/bars.js';
 import { snapShift, snapTargets } from '../core/snap.js';
 import { hexToRgb } from '../core/layout.js';
 import { icon } from '../icons.js';
@@ -17,7 +17,9 @@ const LONG_PRESS_MS = 500; // stationary press that opens the context menu
 const SLOP = 8;            // px of movement that turns a press into a drag
 const AXIS_LOCK = 10;      // px of one-finger movement after which the gesture locks to one axis
 const PINCH_MIN = 24;      // px of finger-distance change before a two-finger gesture may zoom
-const BAR_BAND = 30;       // top part of the ruler (px) that shows bar numbers and selects bars
+const BAR_BAND = 24;       // top part of the ruler (px) that shows bar numbers and selects bars; the rest (>= 34 px) always scrubs
+const FREE_MS = 250;       // stationary hold on a selected clip that arms free (two-axis) move; the menu still waits for LONG_PRESS_MS
+const HEAD_GRAB = 24;      // px around the playhead triangle that always grab it, even inside the bar band
 
 const rgba = (hex, a) => { const c = hexToRgb(hex || '#7FB5FF'); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
 
@@ -182,7 +184,7 @@ export class Timeline {
     const px = this.xOf(S.playhead);
     if (px >= -8 && px <= w + 8) {
       c.fillStyle = k.rec;
-      c.beginPath(); c.moveTo(px - 7, 0); c.lineTo(px + 7, 0); c.lineTo(px, 12); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(px - 9, 0); c.lineTo(px + 9, 0); c.lineTo(px, 15); c.closePath(); c.fill();
       c.fillRect(px - 1, 0, 2, hh);
     }
   }
@@ -355,6 +357,8 @@ export class Timeline {
     c.globalAlpha = 1;
     c.restore();
     // border
+    const lifted = this.g && this.g.free && this.g.mode === 'move' && this.g.hit.c === cl;
+    if (lifted) { c.save(); c.shadowColor = rgba(k.accent, 0.8); c.shadowBlur = 12; path(); c.lineWidth = 3; c.strokeStyle = k.accent; c.stroke(); c.restore(); }
     path(); c.lineWidth = sel ? 2.5 : 1.2; c.strokeStyle = sel ? k.accent : rgba(tr.color, 0.9); c.stroke();
     if (sel) this.drawHandles(c, tr, cl, x1, x2, y, hh);
     if (drag) {
@@ -428,6 +432,9 @@ export class Timeline {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  /** Song time for a canvas x, limited to what the playhead may be moved to by hand. */
+  seekRef(x) { return clamp(this.refOf(x), this.r0, seekLimit(S.project)); }
+
   /** Position relative to the rect cached at pointerdown (no layout read). */
   posC(e) { return { x: e.clientX - this.rect.left, y: e.clientY - this.rect.top }; }
 
@@ -441,6 +448,12 @@ export class Timeline {
     // the list: preventDefault on touchstart is the per-touch equivalent of touch-action: none
     cv.addEventListener('touchstart', (e) => { if (this.lockTouch && e.cancelable) e.preventDefault(); }, { passive: false });
     this.tmLock = (e) => { if (this.pinch && this.pinch.mode === 'zoom' && e.cancelable) e.preventDefault(); };
+    // a selected clip starts as pan-y (native vertical scroll); once it is being moved, or armed for free move by a
+    // short hold, the rest of the touch must not scroll the list
+    cv.addEventListener('touchmove', (e) => {
+      const g = this.g;
+      if (g && g.mode === 'move' && (g.free || g.began) && e.cancelable) e.preventDefault();
+    }, { passive: false });
     const wheel = (e) => {
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * 0.002), e.offsetX); } // trackpad pinch = ctrl+wheel
       else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); S.view.t0 += (e.deltaX || e.deltaY) / S.view.pps; this.dirty = true; }
@@ -473,7 +486,12 @@ export class Timeline {
       case 'trimL': g.mode = 'trimL'; g.in0 = c.in; g.at0 = c.at; break;
       case 'trimR': g.mode = 'trimR'; g.out0 = c.out; g.at0 = c.at; break;
       case 'loop': g.mode = 'loop'; break;
-      case 'move': g.mode = 'move'; g.at0 = c.at; g.lane = hit.i; this.armLongPress(g); break;
+      case 'move':
+        // clip body: starts as pan-y so a vertical swipe scrolls natively; horizontal drag moves; a 250 ms hold arms free move
+        g.mode = 'move'; g.at0 = c.at; g.lane = hit.i; g.free = !g.touch;
+        this.armLongPress(g);
+        if (g.touch) g.freeTimer = setTimeout(() => this.armFree(g), FREE_MS);
+        break;
       case 'vol': {
         const now = performance.now();
         if (this.lastVolTap && now - this.lastVolTap.t < 350 && this.lastVolTap.id === c.id && Math.abs(x - this.lastVolTap.x) < 24) {
@@ -499,15 +517,25 @@ export class Timeline {
         break;
       default: g.mode = 'pending';
     }
-    this.lockTouch = ['enter', 'trimL', 'trimR', 'loop', 'move', 'vol'].includes(g.mode);
+    this.lockTouch = ['enter', 'trimL', 'trimR', 'loop', 'vol'].includes(g.mode); // precise targets only; the clip body stays pan-y
   }
 
   armLongPress(g) { g.timer = setTimeout(() => this.longPress(g), LONG_PRESS_MS); }
+
+  /** A short stationary hold on a selected clip: lift it so the next movement drags it in both axes. */
+  armFree(g) {
+    if (this.g !== g || g.mode !== 'move' || g.began || this.pinch) return;
+    if (Math.hypot(g.x - g.sx, g.y - g.sy) >= SLOP) return;
+    g.free = true;
+    if (navigator.vibrate) navigator.vibrate(6);
+    this.dirty = true;
+  }
 
   /** A press that stayed put for LONG_PRESS_MS: select the target and open its context menu. */
   longPress(g) {
     if (this.g !== g || g.began || this.pinch) return;
     if (!['pending', 'clipPending', 'move', 'vol'].includes(g.mode) || g.decided) return;
+    clearTimeout(g.freeTimer);
     if (Math.hypot(g.x - g.sx, g.y - g.sy) >= SLOP) return;
     g.mode = 'menu';
     if (navigator.vibrate) navigator.vibrate(10);
@@ -570,8 +598,14 @@ export class Timeline {
         this.dirty = true;
         return;
       case 'move': {
+        if (!g.free && !g.began) {
+          // touch on the clip body: decide by axis after AXIS_LOCK px. Vertical = native list scroll (the browser
+          // sends pointercancel; a mouse never gets here), horizontal = move the clip
+          if (moved < AXIS_LOCK) break;
+          if (Math.abs(y - g.sy) > Math.abs(x - g.sx)) { clearTimeout(g.timer); clearTimeout(g.freeTimer); g.mode = 'vscroll'; return; }
+        }
         if (moved < SLOP && !g.began) break;
-        clearTimeout(g.timer);
+        clearTimeout(g.timer); clearTimeout(g.freeTimer);
         ensure();
         const c = g.hit.c, len = clipLen(c);
         let at = g.at0 + dx;
@@ -653,7 +687,7 @@ export class Timeline {
           g.decided = true; clearTimeout(g.timer);
           // a mostly horizontal drag on the volume line moves the clip instead
           if (Math.abs(x - g.sx) > 1.2 * Math.abs(y - g.sy)) {
-            g.mode = 'move'; g.at0 = g.hit.c.at; g.lane = g.hit.i; this.lastVolTap = null;
+            g.mode = 'move'; g.free = true; g.at0 = g.hit.c.at; g.lane = g.hit.i; this.lastVolTap = null;
             this.onMove(e);
             return;
           }
@@ -675,7 +709,7 @@ export class Timeline {
     if (this.pinch) { if (this.ptrs.size < 2) this.endPinch(); return; }
     const g = this.g;
     if (!had || !g || g.id !== e.pointerId) return;
-    clearTimeout(g.timer);
+    clearTimeout(g.timer); clearTimeout(g.freeTimer);
     this.g = null;
     this.snapAt = null;
     if (g.mode === 'menu') { this.dirty = true; return; }
@@ -693,12 +727,12 @@ export class Timeline {
     // taps
     const hit = g.hit;
     if (hit.type === 'clip' || hit.type === 'move') { this.selectClip(hit.tr, hit.c); return; }
-    if (hit.type === 'ghost') { S.sel = { track: null, clip: null }; emit('sel'); this.app.seek(this.refOf(g.sx)); return; }
+    if (hit.type === 'ghost') { S.sel = { track: null, clip: null }; emit('sel'); this.app.seek(this.seekRef(g.sx)); return; }
     if (hit.type === 'lane') {
       if (S.sel.track === hit.tr.key && !S.sel.clip) S.sel = { track: null, clip: null };
       else S.sel = { track: hit.tr.key, clip: null };
       emit('sel');
-      this.app.seek(Math.max(this.r0, this.refOf(g.sx)));
+      this.app.seek(this.seekRef(g.sx));
       return;
     }
     if (hit.type === 'vol') return;
@@ -706,7 +740,7 @@ export class Timeline {
   }
 
   beginPinch() {
-    if (this.g) { clearTimeout(this.g.timer); if (this.g.began) endDrag(); this.g = null; }
+    if (this.g) { clearTimeout(this.g.timer); clearTimeout(this.g.freeTimer); if (this.g.began) endDrag(); this.g = null; }
     this.volDrag = null;
     this.lockTouch = false;
     const [a, b] = [...this.ptrs.values()];
@@ -772,37 +806,53 @@ export class Timeline {
   /* ---------- ruler: scrub + bar range ---------- */
   bindRuler() {
     const cv = this.rulerEl;
-    let resume = false, mode = null, rect = null, down = null;
+    let resume = false, mode = null, rect = null, down = null, timer = 0;
     const xy = (e) => ({ x: e.clientX - rect.left, y: e.clientY - rect.top });
     const barAt = (x) => barIndexAt(S.project.tempo, this.refOf(x));
+    const seekTo = (x) => this.app.seek(this.seekRef(x), true);
+    /** Long press on a bar number: select that bar (when it is not already in the range) and open the range menu. */
+    const barMenu = (d, cx, cy) => {
+      if (d.n < 0) return;
+      const r = S.range;
+      if (!r || d.n < r.n0 || d.n > r.n1) this.app.setRange(d.n, d.n);
+      d.menu = true;
+      if (navigator.vibrate) navigator.vibrate(10);
+      this.app.rangeMenu(cx, cy, { trackKey: S.sel.track, at: Math.max(this.r0, barStart(S.project.tempo, d.n)) });
+    };
     cv.addEventListener('pointerdown', (e) => {
       if (!S.project || S.exporting) return;
       cv.setPointerCapture(e.pointerId);
       rect = cv.getBoundingClientRect();
       const { x, y } = xy(e);
-      if (hasBars(S.project.tempo) && y < BAR_BAND) {
-        // top band: bar numbers. Tap selects / extends, dragging sweeps a range
-        mode = 'bar'; down = { n: barAt(x), x, y, swept: false };
+      const grabHead = Math.abs(x - this.xOf(S.playhead)) <= HEAD_GRAB && y < BAR_BAND + 8;
+      if (hasBars(S.project.tempo) && y < BAR_BAND && !grabHead) {
+        // bar band: tap selects / extends, dragging sweeps a range, a long press opens the range menu
+        mode = 'bar'; down = { n: barAt(x), x, y, cx: e.clientX, cy: e.clientY, swept: false, menu: false };
+        const d = down;
+        timer = setTimeout(() => { if (mode === 'bar' && down === d && !d.swept) barMenu(d, d.cx, d.cy); }, LONG_PRESS_MS);
         return;
       }
+      // scrub band (everything below the bar numbers) and the playhead head itself: always scrubs
       mode = 'scrub';
       resume = S.playing && !S.rec;
       if (resume) this.app.pauseOnly();
-      this.app.seek(Math.max(this.r0, this.refOf(x)), true);
+      seekTo(x);
     });
     cv.addEventListener('pointermove', (e) => {
       if (!mode) return;
       const { x, y } = xy(e);
-      if (mode === 'scrub') { this.app.seek(Math.max(this.r0, this.refOf(x)), true); return; }
+      if (mode === 'scrub') { seekTo(x); return; }
+      if (down.menu) return;
       if (!down.swept && Math.hypot(x - down.x, y - down.y) < SLOP) return;
-      down.swept = true;
+      down.swept = true; clearTimeout(timer);
       if (down.n >= 0) this.app.setRange(down.n, Math.max(0, barAt(x)));
     });
     const end = (e, cancelled) => {
       if (!mode) return;
       const m = mode; mode = null;
+      clearTimeout(timer);
       if (m === 'scrub') { if (resume) this.app.resume(); return; }
-      if (cancelled || down.swept) return;
+      if (cancelled || down.swept || down.menu) return;
       const n = down.n, r = S.range;
       if (n < 0) this.app.clearRange();
       else if (!r) this.app.setRange(n, n);
