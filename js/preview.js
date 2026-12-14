@@ -1,6 +1,7 @@
 // The 9:16 live preview canvas (same renderer as the export).
 import { drawFrame, drawLive, micIcon, VideoPool } from './stage.js';
 import { S } from './state.js';
+import { frames } from './framecache.js';
 
 export class Preview {
   constructor(canvas, poolRoot) {
@@ -9,6 +10,9 @@ export class Preview {
     this.pool = new VideoPool(poolRoot);
     this.live = null;
     this.size = 0;
+    // a cache finished / progressed / a bitmap decoded: repaint even while paused
+    frames.onChange = () => { this.dirty = true; };
+    frames.onBitmap = () => { if (!S.playing) this.dirty = true; };
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }

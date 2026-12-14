@@ -5,6 +5,7 @@ import { computePeaks, voicedNormGain, envP95 } from './core/analysis.js';
 import { newId } from './core/time.js';
 import { extForMime } from './core/mime.js';
 import { isProfile, packProfile } from './core/denoise.js';
+import { frames } from './framecache.js';
 
 export const media = new Map(); // file id -> entry
 
@@ -84,6 +85,7 @@ export async function addMedia(projectId, blob, { kind = 'import', name = '', du
   rec.dur = entry.dur; rec.w = entry.w; rec.h = entry.h;
   await db.putMedia(rec);
   media.set(id, entry);
+  frames.request(entry); // decode the take into the frame cache in the background (video only)
   return entry;
 }
 
@@ -92,11 +94,16 @@ export async function loadMedia(projectId, files) {
     if (media.has(f)) continue;
     const rec = await db.getMedia(f);
     if (!rec) continue;
-    try { media.set(f, await build(rec)); } catch { /* skip broken */ }
+    try {
+      const entry = await build(rec);
+      media.set(f, entry);
+      frames.request(entry); // existing projects: reuse the stored cache or build it lazily
+    } catch { /* skip broken */ }
   }
 }
 
 export function clearMedia() {
+  frames.dropAll();
   for (const e of media.values()) URL.revokeObjectURL(e.url);
   media.clear();
 }
@@ -106,7 +113,7 @@ export async function dropUnused(projectId, usedFiles) {
   for (const id of ids) {
     if (usedFiles.has(id)) continue;
     const rec = await db.getMedia(id);
-    if (rec && rec.kind !== 'render') { await db.deleteMedia(id); const e = media.get(id); if (e) { URL.revokeObjectURL(e.url); media.delete(id); } }
+    if (rec && rec.kind !== 'render') { frames.drop(id); await db.deleteMedia(id); const e = media.get(id); if (e) { URL.revokeObjectURL(e.url); media.delete(id); } }
   }
 }
 

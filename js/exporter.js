@@ -3,6 +3,7 @@ import { getCtx, resumeCtx } from './audio.js';
 import { buildMix } from './mixgraph.js';
 import { drawFrame, VideoPool } from './stage.js';
 import { media } from './media.js';
+import { frames } from './framecache.js';
 import { denoiser } from './denoiser.js';
 import { noiseGate } from './core/analysis.js';
 import { normalizeLoudness } from './core/lufs.js';
@@ -78,6 +79,16 @@ export async function exportVideo(project, { draft = false, onProgress = () => {
   await resumeCtx();
   const ctx = getCtx();
 
+  // every visible video take must be in the frame cache first: live <video> elements freeze on phones with many takes
+  const need = [];
+  for (const t of project.tracks) {
+    if (t.slot === null || t.slot === undefined) continue;
+    for (const c of t.clips) { const e = media.get(c.file); if (e && e.hasVideo && !need.includes(e)) need.push(e); }
+  }
+  await frames.whenReady(need, (d, n) => onProgress(0.01 + 0.04 * (n ? d / n : 1), `準備影像中 ${d}/${n}`), signal);
+  if (signal.cancel) throw new Error('cancel');
+  const stats0 = { ...frames.stats };
+
   const { buffer, loudness } = await renderMix(project, (m) => onProgress(0.05, m));
   if (signal.cancel) throw new Error('cancel');
 
@@ -117,6 +128,8 @@ export async function exportVideo(project, { draft = false, onProgress = () => {
 
   onProgress(0.2, '準備畫面');
   await pool.prime(project, r0);
+  paint(r0); // requests the first bitmaps
+  for (let i = 0; i < 40 && (frames.pending.size || frames.inflight.size); i++) await sleep(50);
   paint(r0);
   mr.start(500);
   const tStart = ctx.currentTime + 0.2;
@@ -150,5 +163,7 @@ export async function exportVideo(project, { draft = false, onProgress = () => {
   const blob = new Blob(chunks, { type });
   const name = slug(project.title) + (draft ? '_draft' : '') + '.' + extForMime(type);
   onProgress(1, '完成');
-  return { blob, name, mime: type, dur: total, loudness };
+  const frameStats = {};
+  for (const k of Object.keys(frames.stats)) frameStats[k] = frames.stats[k] - stats0[k];
+  return { blob, name, mime: type, dur: total, loudness, frameStats };
 }

@@ -3,6 +3,7 @@ import { computeFrame, cropBox, workToSource, fade, expandText, hexToRgb } from 
 import { frameSource, C } from './core/time.js';
 import { rmsAt } from './core/analysis.js';
 import { media } from './media.js';
+import { frames } from './framecache.js';
 
 const FONT_NUM = '"Montserrat", "SF Pro Rounded", ui-rounded, system-ui, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", sans-serif';
 const FONT_ZH = '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif';
@@ -92,6 +93,23 @@ function placeholder(ctx, r, theme, R, alpha) {
   ctx.restore();
 }
 
+/** Small status label at the bottom of a cell (frame cache still processing). */
+function badge(ctx, rect, label) {
+  const [x, y, w, h] = rect;
+  const size = Math.max(16, Math.min(26, w / 12));
+  ctx.save();
+  ctx.font = `700 ${size}px ${FONT_ZH}`;
+  const tw = ctx.measureText(label).width;
+  const bw = Math.min(w - 16, tw + 24), bh = size * 1.8;
+  rr(ctx, x + (w - bw) / 2, y + h - bh - 12, bw, bh, bh / 2);
+  ctx.fillStyle = 'rgba(16,8,12,0.72)';
+  ctx.fill();
+  ctx.fillStyle = 'rgb(255,255,255)';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h - bh / 2 - 12 + 1, bw - 12);
+  ctx.restore();
+}
+
 export function micIcon(ctx, rect, color) {
   const [x, y, w, h] = rect;
   const k = Math.min(w, h) / 300;
@@ -142,7 +160,7 @@ function drawTile(ctx, project, T, theme) {
 
 /**
  * Draw one composed frame at design size (canvas.w x canvas.h); the caller sets the transform for scaling.
- * io = {frame(track, ref) -> {kind:'video'|'audio', el, vw, vh, ready} | null, level(track, ref) -> 0..1, live?}
+ * io = {frame(track, ref) -> {kind:'video'|'audio', el (video or ImageBitmap), vw, vh, ready, progress?} | null, level(track, ref) -> 0..1, live?}
  */
 export function drawFrame(ctx, project, ref, io) {
   const theme = project.theme;
@@ -187,6 +205,7 @@ export function drawFrame(ctx, project, ref, io) {
     } else {
       placeholder(ctx, P.rect, theme, P.radius, 1);
     }
+    if (fr && fr.kind === 'video' && fr.progress !== undefined) badge(ctx, P.rect, '處理影像中… ' + Math.round(100 * fr.progress) + '%');
     ctx.restore();
     if (F.ga > 0.5) {
       const lv = io.level ? io.level(P.track, ref) : 0;
@@ -262,7 +281,13 @@ export function drawLive(ctx, W, H, live) {
   }
 }
 
-/** One <video> per (track, file); drives seeking/drift correction. */
+const LIVE_MAX = 3;       // live <video> fallbacks decoding at once (mobile decoder cap); other uncached cells show a placeholder
+const STALL_MS = 700;    // a playing live element whose clock does not advance this long counts as not showing video
+
+/**
+ * Supplies the picture of every cell. Cached takes come from the frame cache (ImageBitmaps, no decoder needed);
+ * a take whose cache is not ready (or failed) falls back to ONE live <video> per (track, file), at most LIVE_MAX of them.
+ */
 export class VideoPool {
   constructor(root) {
     this.root = root;
@@ -279,7 +304,7 @@ export class VideoPool {
       el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', ''); el.setAttribute('muted', '');
       el.disablePictureInPicture = true;
       el.src = ent.url;
-      el._seekAt = 0;
+      el._seekAt = 0; el._playAt = 0; el._ct = -1; el._ctAt = 0;
       this.root.appendChild(el);
       this.map.set(k, el);
     }
@@ -298,24 +323,52 @@ export class VideoPool {
         try { el.currentTime = own; } catch { /* ignore */ }
       }
       el.playbackRate = 1;
-      if (el.paused) el.play().catch(() => {});
+      // a rejected play() (decoder cap, autoplay policy) is retried at most once a second, never silently forever
+      if (el.paused && now - el._playAt > 1000) {
+        el._playAt = now;
+        const pr = el.play();
+        if (pr && pr.catch) pr.catch(() => { el._playFailed = true; });
+      }
     } else if (Math.abs(d) > 0.04) el.playbackRate = d > 0 ? 0.97 : 1.03;
     else if (el.playbackRate !== 1) el.playbackRate = 1;
+  }
+  /** Drop the live element(s) of a file (its frame cache is ready, free the decoder). */
+  release(file) {
+    for (const [k, el] of this.map) {
+      if (k.endsWith('|' + file)) { el.pause(); el.removeAttribute('src'); el.load(); el.remove(); this.map.delete(k); }
+    }
   }
   /** io.frame implementation. */
   frameFor(track, ref, playing, fps = C.fps) {
     const fs = frameSource(track, ref, fps);
     if (!fs) return null;
-    const ent = media.get(fs.clip.file);
+    const file = fs.clip.file;
+    const ent = media.get(file);
     if (!ent) return null;
     if (!ent.hasVideo) return { kind: 'audio' };
-    const el = this.element(track.key, fs.clip.file);
+    const st = frames.status(file);
+    if (st.state === 'ready') {
+      if (this.map.size) this.release(file);
+      const hit = frames.bitmapAt(file, fs.own);
+      if (hit) return { kind: 'video', el: hit.bm, vw: hit.bm.width, vh: hit.bm.height, ready: true };
+      return { kind: 'video', ready: false }; // first frame still decoding
+    }
+    const progress = st.state === 'queued' || st.state === 'working' ? st.progress : undefined;
+    const key = track.key + '|' + file;
+    if (!this.map.has(key) && this.map.size >= LIVE_MAX) return { kind: 'video', ready: false, progress };
+    const el = this.element(track.key, file);
+    const now = performance.now();
     this.sync(el, fs.own, playing && !fs.hold);
     // pause the other clips' elements of this track
     for (const [k, other] of this.map) {
       if (other !== el && k.startsWith(track.key + '|') && !other.paused) other.pause();
     }
-    return { kind: 'video', el, vw: el.videoWidth, vh: el.videoHeight, ready: el.readyState >= 2 && el.videoWidth > 0 };
+    let ready = el.readyState >= 2 && el.videoWidth > 0;
+    if (playing && !fs.hold && !el.paused) {
+      // never present a frozen picture as live video: a clock that does not advance means a stalled decoder
+      if (el.currentTime !== el._ct) { el._ct = el.currentTime; el._ctAt = now; } else if (now - el._ctAt > STALL_MS) ready = false;
+    } else { el._ct = el.currentTime; el._ctAt = now; }
+    return { kind: 'video', el, vw: el.videoWidth, vh: el.videoHeight, ready, progress };
   }
   level(track, ref) {
     const fs = frameSource(track, ref, C.fps);
@@ -325,14 +378,14 @@ export class VideoPool {
     const v = rmsAt(ent.buffer.getChannelData(0), ent.buffer.sampleRate, fs.own, 1 / 30);
     return Math.max(0, Math.min(1, v / ent.p95));
   }
-  /** Seek everything to the frames shown at ref and wait until ready (used before an export). */
+  /** Seek live (uncached) elements to the frames shown at ref and wait until ready (used before an export). */
   async prime(project, ref, timeoutMs = 4000) {
     const waits = [];
     for (const t of project.tracks) {
       const fs = frameSource(t, ref, C.fps);
       if (!fs) continue;
       const ent = media.get(fs.clip.file);
-      if (!ent || !ent.hasVideo) continue;
+      if (!ent || !ent.hasVideo || frames.isReady(fs.clip.file)) continue;
       const el = this.element(t.key, fs.clip.file);
       try { el.currentTime = fs.own; } catch { /* ignore */ }
       waits.push(new Promise((res) => {

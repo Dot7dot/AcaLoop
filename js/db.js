@@ -5,7 +5,7 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
-    const rq = indexedDB.open(NAME, 2);
+    const rq = indexedDB.open(NAME, 3);
     rq.onupgradeneeded = () => {
       const d = rq.result;
       if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
@@ -19,6 +19,8 @@ function open() {
         const n = d.createObjectStore('denoised', { keyPath: 'id' });
         n.createIndex('media', 'media');
       }
+      // v3: per-take frame cache (JPEG frames in chunks + a meta record); keys are `${mediaId}|...`
+      if (!d.objectStoreNames.contains('frames')) d.createObjectStore('frames', { keyPath: 'id' });
     };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
@@ -58,6 +60,19 @@ export const db = {
   async deleteMedia(id) {
     await tx('media', 'readwrite', (s) => s.delete(id));
     await this.deleteDenoisedFor(id);
+    await this.deleteFramesFor(id);
+  },
+  async putFramesChunk(rec) { await tx('frames', 'readwrite', (s) => s.put(rec)); },
+  async getFramesChunk(key) { const d = await open(); return req(d.transaction('frames').objectStore('frames').get(key)); },
+  async deleteFramesFor(mediaId) {
+    const d = await open();
+    await new Promise((res, rej) => {
+      const t = d.transaction('frames', 'readwrite');
+      t.objectStore('frames').delete(IDBKeyRange.bound(mediaId + '|', mediaId + '|\uffff'));
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
   },
   async putDenoised(rec) { await tx('denoised', 'readwrite', (s) => s.put(rec)); },
   async getDenoised(id) { const d = await open(); return req(d.transaction('denoised').objectStore('denoised').get(id)); },
