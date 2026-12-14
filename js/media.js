@@ -100,6 +100,7 @@ export async function loadMedia(projectId, files) {
       frames.request(entry); // existing projects: reuse the stored cache or build it lazily
     } catch { /* skip broken */ }
   }
+  frames.retryFailed(); // a project (re)opened: give failed frame caches another chance
 }
 
 export function clearMedia() {

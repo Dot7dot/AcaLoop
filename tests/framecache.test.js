@@ -88,3 +88,42 @@ test('Lru evicts the least recently used by cost and reports evictions', () => {
   assert.equal(l.size, 0);
   assert.equal(l.cost, 0);
 });
+
+import { whenReadyTimeoutMs, GenMap } from '../js/core/framecache.js';
+import { createStallWatchdog } from '../js/core/time.js';
+
+test('whenReady timeout scales with duration and has a floor', () => {
+  assert.equal(whenReadyTimeoutMs([]), 60000);
+  assert.equal(whenReadyTimeoutMs([5]), 60000);
+  assert.equal(whenReadyTimeoutMs([10, 10, 10]), 120000);
+  assert.ok(whenReadyTimeoutMs([60, 60]) > whenReadyTimeoutMs([10]));
+  assert.equal(whenReadyTimeoutMs([-3, NaN]), 60000);
+});
+
+test('generation tokens invalidate older captures', () => {
+  const g = new GenMap();
+  const a = g.next('m1');
+  assert.ok(g.valid('m1', a));
+  const b = g.next('m1');
+  assert.ok(!g.valid('m1', a));
+  assert.ok(g.valid('m1', b));
+  g.invalidate('m1');
+  assert.ok(!g.valid('m1', b));
+  assert.ok(!g.valid('other', 1));
+  const c = g.next('m2');
+  g.invalidate('m1');
+  assert.ok(g.valid('m2', c));
+});
+
+test('stall watchdog fires only after the clock stops for the limit', () => {
+  const w = createStallWatchdog(3000);
+  assert.equal(w.feed(0, 0), false);
+  assert.equal(w.feed(0.5, 500), false);
+  assert.equal(w.feed(0.5, 2000), false);
+  assert.equal(w.feed(0.5, 3500), true);
+  assert.equal(w.feed(0.9, 3600), false); // advanced again
+  assert.equal(w.feed(0.9, 6500), false);
+  assert.equal(w.feed(0.9, 6600), true);
+  w.reset();
+  assert.equal(w.feed(0.9, 9999), false);
+});

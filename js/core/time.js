@@ -170,3 +170,15 @@ export function fmtTime(t) {
   const cs = Math.floor((t * 100) % 100);
   return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(cs).padStart(2, '0');
 }
+
+/** Stall detector: feed it a clock value (e.g. AudioContext.currentTime) and wall time; true once it stopped advancing. */
+export function createStallWatchdog(limitMs = 3000, eps = 1e-4) {
+  let lastVal = null, lastAdvance = 0;
+  return {
+    feed(value, nowMs) {
+      if (lastVal === null || value > lastVal + eps) { lastVal = value; lastAdvance = nowMs; return false; }
+      return nowMs - lastAdvance >= limitMs;
+    },
+    reset() { lastVal = null; },
+  };
+}

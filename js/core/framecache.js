@@ -107,3 +107,20 @@ export class Lru {
   deleteWhere(pred) { for (const k of [...this.map.keys()]) if (pred(k)) this.delete(k); }
   clear() { for (const k of [...this.map.keys()]) this.delete(k); }
 }
+
+/** Overall wait limit (ms) for caches of the given take durations (seconds): generous but never unbounded. */
+export function whenReadyTimeoutMs(durations, { min = 60000, perSec = 3000, base = 30000 } = {}) {
+  let sum = 0;
+  for (const d of durations || []) if (d > 0) sum += d;
+  return Math.max(min, Math.round(base + sum * perSec));
+}
+
+/** Per-id generation tokens: a capture remembers its generation and must not write once it is no longer current. */
+export class GenMap {
+  constructor() { this.m = new Map(); }
+  /** Start a new generation for `id` (invalidates every older token) and return its token. */
+  next(id) { const g = (this.m.get(id) || 0) + 1; this.m.set(id, g); return g; }
+  /** Invalidate every token issued so far for `id`. */
+  invalidate(id) { this.m.set(id, (this.m.get(id) || 0) + 1); }
+  valid(id, g) { return this.m.get(id) === g; }
+}
