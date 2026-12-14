@@ -1,5 +1,5 @@
 // Service worker: cache the app shell so AcaLoop works offline after the first visit.
-const VERSION = 'acaloop-v6';
+const VERSION = 'acaloop-v7';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/tokens.css', 'css/app.css',
   'js/main.js', 'js/icons.js', 'js/state.js', 'js/db.js', 'js/audio.js', 'js/media.js', 'js/engine.js', 'js/mixgraph.js',

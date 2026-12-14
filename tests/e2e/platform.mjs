@@ -48,7 +48,7 @@ try {
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 10000 });
   const shellN = (readFileSync(path.join(tmp, 'sw.js'), 'utf8').match(/const SHELL = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g) || []).length;
   let keys = await cacheKeys();
-  assert(keys['acaloop-v6'] === shellN, `precache holds ${keys['acaloop-v6']} of ${shellN} files`);
+  assert(keys['acaloop-v7'] === shellN, `precache holds ${keys['acaloop-v7']} of ${shellN} files`);
   assert(failed.length === 0, 'no failed requests: ' + failed.join(', '));
   assert(!(await bannerVisible()), 'no update banner on first install');
   log(`SW active, precached ${shellN} files, no failed requests, no banner on first install`);
@@ -94,15 +94,56 @@ try {
   await page.waitForSelector('html[data-ready="1"]');
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   const swPath = path.join(tmp, 'sw.js');
-  writeFileSync(swPath, readFileSync(swPath, 'utf8').replace("'acaloop-v6'", "'acaloop-v7'"));
+  writeFileSync(swPath, readFileSync(swPath, 'utf8').replace("'acaloop-v7'", "'acaloop-v8'"));
   await page.evaluate(() => window.__swReg.update());
   await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('有新版本，點此更新')), null, { timeout: 15000 });
   log('update banner appears after a deployed sw.js change');
   await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.click('.toast:has-text("有新版本")')]);
   await page.waitForSelector('html[data-ready="1"]');
   keys = await cacheKeys();
-  assert(keys['acaloop-v7'] === shellN && !keys['acaloop-v6'], 'old cache removed, new cache complete: ' + JSON.stringify(keys));
+  assert(keys['acaloop-v8'] === shellN && !keys['acaloop-v7'], 'old cache removed, new cache complete: ' + JSON.stringify(keys));
   log('banner click reloads; only the new cache remains');
+
+  // 6. the update banner never covers docked toolbars (range bar and clip bar), at common phone sizes
+  for (const [w, h] of [[375, 667], [390, 844], [412, 915]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(async () => {
+      const a = window.__acaloop; const st = await import('/js/state.js');
+      if (!a.S.project.tracks.length) a.edit((p) => { a.addTrack(p); });
+      a.S.project.tempo.bpm = 120;
+      a.S.range = { n0: 0, n1: 2, a: 0, b: 4 };
+      st.emit('sel');
+      const m = await import('/js/toast.js');
+      m.toast('有新版本，點此更新', 0, '', { onClick() {} });
+      m.toast('測試提示', 0);
+    });
+    await page.waitForTimeout(450);
+    for (const withRange of [true, false]) {
+      if (!withRange) await page.evaluate(async () => { const st = await import('/js/state.js'); window.__acaloop.S.range = null; st.emit('sel'); });
+      await page.waitForTimeout(300);
+      const bad = await page.evaluate(() => {
+        const out = [];
+        const ids = [...document.querySelectorAll('#rangebar button, #clipbar button, #transport button')].filter((b) => b.offsetParent && !b.disabled);
+        for (const b of ids) {
+          const r = b.getBoundingClientRect();
+          const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!el || !(el === b || b.contains(el))) out.push(b.id || b.textContent);
+        }
+        for (const t of document.querySelectorAll('.toast')) {
+          const tr = t.getBoundingClientRect();
+          for (const b of document.querySelectorAll('#rangebar, #clipbar, #transport')) {
+            if (!b.offsetParent) continue;
+            const r = b.getBoundingClientRect();
+            if (tr.bottom > r.top + 0.5 && tr.top < r.bottom && tr.right > r.left && tr.left < r.right) out.push('overlap:' + b.id);
+          }
+        }
+        return out;
+      });
+      assert(bad.length === 0, `${w}x${h} range=${withRange}: covered ${bad.join(', ')}`);
+    }
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  }
+  log('toasts and update banner leave docked toolbars tappable at 375x667, 390x844, 412x915');
 } catch (e) {
   console.error('PLATFORM E2E FAILED:', e.message);
   errors.push(e.message);

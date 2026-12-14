@@ -115,7 +115,18 @@ export async function startRecording(kind, preview) {
   sess.interrupt = interrupt;
   const onHidden = () => { if (document.hidden) interrupt(); };
   document.addEventListener('visibilitychange', onHidden);
-  for (const t of stream.getTracks()) { t.addEventListener('ended', interrupt); t.addEventListener('mute', interrupt); }
+  // Some Android devices emit transient mute/unmute on live tracks: only stop if a track stays muted.
+  const muteTimers = new Map();
+  for (const t of stream.getTracks()) {
+    t.addEventListener('ended', interrupt);
+    t.addEventListener('mute', () => {
+      clearTimeout(muteTimers.get(t));
+      muteTimers.set(t, setTimeout(() => { muteTimers.delete(t); if (t.muted) interrupt(); }, 1500));
+    });
+    t.addEventListener('unmute', () => { clearTimeout(muteTimers.get(t)); muteTimers.delete(t); });
+  }
+  const prevCleanup = sess.cleanup;
+  sess.cleanup = () => { for (const id of muteTimers.values()) clearTimeout(id); muteTimers.clear(); prevCleanup(); };
 
   // count-in
   const ctx = getCtx();

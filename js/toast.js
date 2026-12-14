@@ -1,7 +1,34 @@
 // Small floating toasts. ms = 0 keeps the toast until dismissed; opts.onClick makes it tappable.
 let root = null;
+let watching = false;
+
+// Keep the toast stack above whatever is docked at the bottom (transport + clip/range toolbar),
+// so toasts never cover interactive chrome. Exposed as the --toast-bottom CSS variable.
+function updateOffset() {
+  let top = window.innerHeight;
+  for (const id of ['transport', 'clipbar', 'rangebar']) {
+    const e = document.getElementById(id);
+    if (!e || e.hidden) continue;
+    const r = e.getBoundingClientRect();
+    if (r.height > 0) top = Math.min(top, r.top);
+  }
+  document.documentElement.style.setProperty('--toast-bottom', Math.max(0, Math.round(window.innerHeight - top)) + 8 + 'px');
+}
+function watchChrome() {
+  if (watching) return;
+  watching = true;
+  updateOffset();
+  window.addEventListener('resize', updateOffset);
+  window.addEventListener('orientationchange', updateOffset);
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(updateOffset);
+    for (const id of ['app', 'transport', 'clipbar', 'rangebar']) { const e = document.getElementById(id); if (e) ro.observe(e); }
+  }
+}
 export function toast(msg, ms = 2600, kind = '', opts = {}) {
   if (!root) root = document.getElementById('toasts');
+  watchChrome();
+  updateOffset();
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.textContent = msg;

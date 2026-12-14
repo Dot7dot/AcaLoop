@@ -71,5 +71,5 @@ test('every SHELL entry exists', () => {
 
 test('sw precache bypasses the HTTP cache and version is bumped', () => {
   assert.match(swSrc, /cache:\s*'reload'/);
-  assert.match(swSrc, /VERSION = 'acaloop-v6'/);
+  assert.match(swSrc, /VERSION = 'acaloop-v7'/);
 });
