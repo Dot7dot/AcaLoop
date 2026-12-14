@@ -1,7 +1,9 @@
-// Mix presets (port of templates/mix/*.json) and per-track parameter resolution.
-// Reverb "room" is described as echo taps (ms, decay) that the audio engine turns into an impulse response.
-const ROOM_A = { gainIn: 0.85, gainOut: 0.8, taps: [[41, 0.22], [73, 0.15], [109, 0.10], [151, 0.06]] };
-const ROOM_H = { gainIn: 0.8, gainOut: 0.85, taps: [[60, 0.3], [120, 0.2], [200, 0.12], [300, 0.07]] };
+// Mix presets and their pure resolution.
+// Reverb "room" is described as echo taps (ms, decay) plus a diffuse tail; the audio engine turns it into an impulse response.
+// Every preset below lists EVERY field explicitly (room: null means "no reverb at all"), so resolving a preset never
+// depends on what was active before. Nothing here may be merged with a previous preset's values.
+const ROOM_A = { gainIn: 0.85, gainOut: 0.8, tail: 0.25, taps: [[41, 0.22], [73, 0.15], [109, 0.10], [151, 0.06]] };
+const ROOM_H = { gainIn: 0.8, gainOut: 0.85, tail: 1.8, taps: [[60, 0.3], [120, 0.2], [200, 0.12], [300, 0.07]] };
 
 export const PRESETS = {
   acapella: { icon: 'wave', zh: '阿卡貝拉', en: 'Clean', mix: { lufs: -14, tp: -1.5, denoise: -30, room: ROOM_A }, tracks: { '*': { hp: 80 } } },
@@ -17,6 +19,37 @@ export const PRESETS = {
   hall: { icon: 'hall', zh: '大廳殘響', en: 'Hall', mix: { lufs: -15, tp: -1.5, denoise: -30, room: ROOM_H }, tracks: { '*': { hp: 80 } } },
 };
 export const PRESET_ORDER = ['acapella', 'lead_forward', 'bass_heavy', 'dry_close', 'hall'];
+export const DEFAULT_PRESET = 'acapella';
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+/**
+ * Pure: the complete, explicit parameter set of a preset. Unknown ids fall back to the default preset.
+ * @returns {{id:string, mix:{lufs:number,tp:number,denoise:number,room:null|{gainIn:number,gainOut:number,tail:number,taps:number[][]}}, tracks:object}}
+ */
+export function resolvePreset(id) {
+  const rid = PRESETS[id] ? id : DEFAULT_PRESET;
+  const p = PRESETS[rid];
+  const m = p.mix;
+  const room = m.room ? { gainIn: m.room.gainIn, gainOut: m.room.gainOut, tail: m.room.tail, taps: clone(m.room.taps) } : null;
+  return { id: rid, mix: { lufs: m.lufs, tp: m.tp, denoise: m.denoise, room }, tracks: clone(p.tracks) };
+}
+
+/** Pure: the mix parameters in effect for a project (always derived from its preset id, never from stale stored values). */
+export function effectiveMix(project) {
+  return resolvePreset(project && project.mix && project.mix.preset).mix;
+}
+
+/** Pure: per-track filter parameters of a preset for a role/key, e.g. {hp:100, eq:[...]} (eq is always an array). */
+export function resolveTrackParams(id, role, key) {
+  const p = resolvePreset(id);
+  const out = { hp: 80, eq: [] };
+  for (const sel of ['*', role, key]) {
+    const o = sel && p.tracks[sel];
+    if (o) { if (o.hp !== undefined) out.hp = o.hp; if (o.eq) out.eq = clone(o.eq); }
+  }
+  return out;
+}
 
 export const ROLES = [
   { id: 'lead', zh: '主唱', en: 'LEAD' },
@@ -26,27 +59,24 @@ export const ROLES = [
   { id: 'other', zh: '其他', en: 'OTHER' },
 ];
 
-/** Apply preset `*`, then role, then key entries to one track (resets hp/eq first). */
+/** Apply the resolved preset (`*`, then role, then key) to one track; hp/eq are always reset first. */
 export function applyPresetToTrack(project, track) {
-  const p = PRESETS[project.mix.preset] || PRESETS.acapella;
-  track.hp = 80;
-  delete track.eq;
-  for (const sel of ['*', track.role, track.key]) {
-    const o = sel && p.tracks[sel];
-    if (o) Object.assign(track, JSON.parse(JSON.stringify(o)));
-  }
+  const r = resolveTrackParams(project.mix.preset, track.role, track.key);
+  track.hp = r.hp;
+  if (r.eq.length) track.eq = r.eq; else delete track.eq;
 }
 
+/** Set the project's preset: every mix field is replaced by the preset's explicit value (no leakage). */
 export function applyMixPreset(project, id) {
-  const p = PRESETS[id];
-  if (!p) return false;
-  project.mix = { ...project.mix, ...JSON.parse(JSON.stringify(p.mix)), preset: id };
+  if (!PRESETS[id]) return false;
+  const r = resolvePreset(id);
+  project.mix = { ...project.mix, ...r.mix, preset: id };
   for (const t of project.tracks) applyPresetToTrack(project, t);
   return true;
 }
 
 /** Build a stereo-friendly impulse response (Float32Array) from an echo-tap room description. */
-export function roomImpulse(room, sr, tailSec = 0.5, seed = 7) {
+export function roomImpulse(room, sr, tailSec = room && room.tail !== undefined ? room.tail : 0.5, seed = 7) {
   if (!room) return null;
   const n = Math.floor(sr * (Math.max(...room.taps.map((t) => t[0])) / 1000 + tailSec));
   const ir = new Float32Array(n);

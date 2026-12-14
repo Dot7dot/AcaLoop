@@ -7,6 +7,7 @@ import { denoiser } from './denoiser.js';
 import { noiseGate } from './core/analysis.js';
 import { normalizeLoudness } from './core/lufs.js';
 import { totalDuration } from './core/time.js';
+import { effectiveMix } from './core/mix.js';
 import { pickMime, extForMime } from './core/mime.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +22,7 @@ export async function renderMix(project, onStep = () => {}) {
   const sr = live.sampleRate;
   const total = totalDuration(project);
   const r0 = project.timing.r0 || 0;
+  const mixP = effectiveMix(project);
   const len = Math.ceil(total * sr);
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const off = new OAC(2, len, sr);
@@ -43,7 +45,7 @@ export async function renderMix(project, onStep = () => {}) {
     }
     const nb = off.createBuffer(src.numberOfChannels, src.length, src.sampleRate);
     // the spectral denoiser already removed most noise: use a gentler gate (~6 dB instead of ~12 dB)
-    const gate = (project.mix.denoise ?? -30) - (spectral ? 5 : 0);
+    const gate = effectiveMix(project).denoise - (spectral ? 5 : 0);
     for (let c = 0; c < nb.numberOfChannels; c++) {
       const d = Float32Array.from(src.getChannelData(c));
       noiseGate(d, nb.sampleRate, gate);
@@ -59,7 +61,7 @@ export async function renderMix(project, onStep = () => {}) {
   await sleep(0);
   const chs = [];
   for (let c = 0; c < rendered.numberOfChannels; c++) chs.push(Float32Array.from(rendered.getChannelData(c)));
-  const res = normalizeLoudness(chs, sr, project.mix.lufs ?? -14, project.mix.tp ?? -1.5);
+  const res = normalizeLoudness(chs, sr, mixP.lufs, mixP.tp);
   const out = live.createBuffer(2, rendered.length, sr);
   out.copyToChannel(chs[0], 0);
   out.copyToChannel(chs[chs.length > 1 ? 1 : 0], 1);

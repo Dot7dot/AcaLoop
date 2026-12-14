@@ -1,6 +1,6 @@
 // Builds a Web Audio graph for the project mix. Shared by live preview and the offline export mix.
 import { C, clipEnd, clipOwn, span, trackEnter, trackGainLin, musicEnd } from './core/time.js';
-import { roomImpulse } from './core/mix.js';
+import { roomImpulse, effectiveMix } from './core/mix.js';
 
 const EQ_TYPES = { peaking: 'peaking', lowshelf: 'lowshelf', highshelf: 'highshelf' };
 
@@ -21,18 +21,23 @@ export function buildMix(ctx, dest, o) {
 
   const master = ctx.createGain();
   nodes.push(master);
-  let tail = master;
+  // Reverb send: derived purely from the preset id (effectiveMix), rebuilt with every graph. A preset without a room
+  // gets no convolver at all, so nothing from a previously selected preset can linger in the signal path.
+  const room = effectiveMix(project).room;
+  let wet = master;
+  if (room) {
+    const ir = roomImpulse(room, ctx.sampleRate);
+    const buf = ctx.createBuffer(1, ir.length, ctx.sampleRate);
+    buf.copyToChannel(ir, 0);
+    const conv = ctx.createConvolver();
+    conv.normalize = false;
+    conv.buffer = buf;
+    master.connect(conv);
+    nodes.push(conv);
+    wet = conv;
+  }
   if (exp) {
-    const ir = roomImpulse(project.mix.room, ctx.sampleRate);
-    if (ir) {
-      const buf = ctx.createBuffer(1, ir.length, ctx.sampleRate);
-      buf.copyToChannel(ir, 0);
-      const conv = ctx.createConvolver();
-      conv.normalize = false;
-      conv.buffer = buf;
-      master.connect(conv); conv.connect(dest);
-      nodes.push(conv);
-    } else master.connect(dest);
+    wet.connect(dest);
     // song fade-out (cosine) around the music end
     const mEnd = musicEnd(project);
     const F0 = mEnd - 0.8, F1 = mEnd + 0.2;
@@ -45,7 +50,7 @@ export function buildMix(ctx, dest, o) {
     const lim = ctx.createDynamicsCompressor();
     lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20;
     lim.attack.value = 0.003; lim.release.value = 0.1;
-    master.connect(lim); lim.connect(dest);
+    wet.connect(lim); lim.connect(dest);
     nodes.push(lim);
   }
 

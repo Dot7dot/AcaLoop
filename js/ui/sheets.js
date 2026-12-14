@@ -3,7 +3,7 @@ import { S, edit, on, track, openProject, createProject, saveNow, mutateQuiet, s
 import { db } from '../db.js';
 import { icon } from '../icons.js';
 import { h, openSheet, closeSheet, confirmButton } from './dom.js';
-import { PRESETS, PRESET_ORDER, ROLES, applyMixPreset, applyPresetToTrack } from '../core/mix.js';
+import { PRESETS, PRESET_ORDER, ROLES, applyMixPreset, applyPresetToTrack, resolvePreset } from '../core/mix.js';
 import { applyLayout, setLead, THEMES, maxVoices } from '../core/layout.js';
 import { applyPercent, volMult, pctBetween, trackGainLin } from '../core/time.js';
 import { removeTrack } from '../core/schema.js';
@@ -97,7 +97,7 @@ export function openTrackSheet(app, key) {
     c.append(denoiseControls(app, t));
     c.append(h('h3', {}, '角色（混音預設會依角色調整）'));
     c.append(chipRow(ROLES.map((r) => ({ id: r.id, label: r.zh })), t.role, (id) => {
-      edit(() => { t.role = id; applyPresetToTrack(P, t); });
+      edit(() => { t.role = id; applyPresetToTrack(S.project, t); });
       fill();
     }));
     if (P.layout.lead) {
@@ -161,10 +161,14 @@ function denoiseControls(app, t) {
 
 /* ---------- arrangement ---------- */
 export function openArrangeSheet(app) {
+  let off = () => {};
   openSheet('編排', (c, api) => {
-    const P = S.project;
+    // always read the live project: undo/redo replaces S.project with a new object, so a captured copy would go stale
+    let P = S.project;
     const rebuild = () => { const y = c.scrollTop; fill(); c.scrollTop = y; };
+    off = on((type) => { if (type === 'project' && S.project !== P && c.isConnected) rebuild(); });
     const fill = () => {
+    P = S.project;
     c.innerHTML = '';
     c.append(h('div', { class: 'fieldrow' },
       h('div', { style: 'flex:1' }, field('歌名', P.title, 60, (v) => { edit((p) => { p.title = v; }); app.refreshTitle(); })),
@@ -177,9 +181,9 @@ export function openArrangeSheet(app) {
       c.append(chipRow(P.tracks.map((t) => ({ id: t.key, label: t.en + (t.zh ? ' ' + t.zh : ''), icon: t.slot === 'lead' ? 'star' : null })),
         (P.tracks.find((t) => t.slot === 'lead') || {}).key, (key) => { edit((p) => setLead(p, key)); rebuild(); }));
     }
-    c.append(h('h3', {}, '混音預設（匯出時才完整套用）'));
-    c.append(chipRow(PRESET_ORDER.map((id) => ({ id, label: PRESETS[id].zh, icon: PRESETS[id].icon })), P.mix.preset,
-      (id) => { edit((p) => applyMixPreset(p, id)); rebuild(); }));
+    c.append(h('h3', {}, '混音預設'));
+    c.append(chipRow(PRESET_ORDER.map((id) => ({ id, label: PRESETS[id].zh, icon: PRESETS[id].icon })), resolvePreset(P.mix.preset).id,
+      (id) => { if (S.project.mix.preset !== id) { edit((p) => applyMixPreset(p, id)); saveNow(); } rebuild(); }));
     c.append(h('h3', {}, '影片配色'));
     c.append(chipRow([{ id: 'night', label: '夜色' }, { id: 'rose', label: '玫瑰' }, { id: 'blush', label: '粉彩' }], P.theme_name || 'night',
       (id) => { edit((p) => { p.theme_name = id; p.theme = { ...THEMES[id] }; }); rebuild(); }));
@@ -192,7 +196,7 @@ export function openArrangeSheet(app) {
     c.append(rendersList(app));
     };
     fill();
-  });
+  }, { onClose: () => off() });
 }
 
 /* ---------- renders ---------- */
