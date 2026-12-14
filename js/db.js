@@ -1,0 +1,70 @@
+// IndexedDB wrapper: projects (JSON), media (blobs + meta), settings (key/value).
+const NAME = 'acaloop';
+let dbp = null;
+
+function open() {
+  if (dbp) return dbp;
+  dbp = new Promise((res, rej) => {
+    const rq = indexedDB.open(NAME, 1);
+    rq.onupgradeneeded = () => {
+      const d = rq.result;
+      d.createObjectStore('projects', { keyPath: 'id' });
+      const m = d.createObjectStore('media', { keyPath: 'id' });
+      m.createIndex('project', 'project');
+      d.createObjectStore('settings', { keyPath: 'k' });
+    };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+  return dbp;
+}
+
+function tx(store, mode, fn) {
+  return open().then((d) => new Promise((res, rej) => {
+    const t = d.transaction(store, mode);
+    const out = fn(t.objectStore(store), t);
+    t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  }));
+}
+
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+export const db = {
+  async putProject(p) { await tx('projects', 'readwrite', (s) => s.put(p)); },
+  async getProject(id) { const d = await open(); return req(d.transaction('projects').objectStore('projects').get(id)); },
+  async listProjects() {
+    const d = await open();
+    const all = await req(d.transaction('projects').objectStore('projects').getAll());
+    return all.map((p) => ({ id: p.id, title: p.title, updated: p.updated || 0, tracks: (p.tracks || []).length }))
+      .sort((a, b) => b.updated - a.updated);
+  },
+  async deleteProject(id) {
+    const d = await open();
+    const keys = await req(d.transaction('media').objectStore('media').index('project').getAllKeys(id));
+    await tx('projects', 'readwrite', (s) => s.delete(id));
+    for (const k of keys) await this.deleteMedia(k);
+  },
+  async putMedia(rec) { await tx('media', 'readwrite', (s) => s.put(rec)); },
+  async getMedia(id) { const d = await open(); return req(d.transaction('media').objectStore('media').get(id)); },
+  async deleteMedia(id) { await tx('media', 'readwrite', (s) => s.delete(id)); },
+  async mediaIds(projectId) {
+    const d = await open();
+    return req(d.transaction('media').objectStore('media').index('project').getAllKeys(projectId));
+  },
+  async getSetting(k, dflt = null) {
+    const d = await open();
+    const r = await req(d.transaction('settings').objectStore('settings').get(k));
+    return r ? r.v : dflt;
+  },
+  async setSetting(k, v) { await tx('settings', 'readwrite', (s) => s.put({ k, v })); },
+  async estimate() {
+    try { return await navigator.storage.estimate(); } catch { return null; }
+  },
+};
+
+export async function requestPersistence() {
+  try { if (navigator.storage && navigator.storage.persist) return await navigator.storage.persist(); } catch { /* ignore */ }
+  return false;
+}

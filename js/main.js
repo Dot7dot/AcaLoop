@@ -1,0 +1,343 @@
+// AcaLoop boot + glue between state, engine, timeline, recorder, exporter and the DOM.
+import { installIcons, icon } from './icons.js';
+import { S, on, emit, edit, track, selClip, selTrack, findClip, undo, redo, canUndo, canRedo, openProject, createProject, loadSettings, saveSetting, saveNow, mutateQuiet, media } from './state.js';
+import { db, requestPersistence } from './db.js';
+import { engine } from './engine.js';
+import { unlockAudio } from './audio.js';
+import { Preview } from './preview.js';
+import { Timeline } from './ui/timeline.js';
+import { openProjectSheet, openTrackSheet, openArrangeSheet, openLatencySheet, openHelpSheet, openFirstRunTip, openExportDone } from './ui/sheets.js';
+import { sheetOpen, closeSheet } from './ui/dom.js';
+import { startRecording, stopRecording, cancelRecording } from './recorder.js';
+import { addMedia } from './media.js';
+import { exportVideo } from './exporter.js';
+import { addTrack, removeTrack } from './core/schema.js';
+import { C, fmtTime, loopRange, musicEnd, mkClip, splitClip, clamp } from './core/time.js';
+import { toast } from './toast.js';
+
+const $ = (id) => document.getElementById(id);
+installIcons();
+
+let preview, timeline;
+let settleUntil = 0;
+const exportSignal = { cancel: false };
+
+/* ---------- app API used by UI modules ---------- */
+const app = {
+  seek, pauseOnly, resume, openTrackSheet: (k) => openTrackSheet(app, k), headAction,
+  onProjectOpened() { engine.pause(); preview.reset(); timeline.headSig = ''; timeline.renderHeads(); timeline.resize(); timeline.fit(); refreshAll(); },
+  refreshTitle, refreshLatency,
+};
+
+function r0() { return S.project ? S.project.timing.r0 || 0 : 0; }
+
+/* ---------- transport ---------- */
+function seek(ref, scrub = false) {
+  S.playhead = Math.max(r0(), ref);
+  if (S.playing && !scrub) engine.play(S.playhead);
+  settle();
+  emit('transport');
+}
+function pauseOnly() { engine.pause(); settle(); }
+function resume() { engine.play(S.playhead); }
+function settle() { settleUntil = performance.now() + 700; timeline && (timeline.dirty = true); }
+
+async function togglePlay() {
+  if (S.rec || S.exporting || !S.project) return;
+  await unlockAudio();
+  if (S.playing) engine.pause();
+  else {
+    let ref = S.playhead;
+    if (ref >= musicEnd(S.project) + C.endCard - 0.05) ref = r0();
+    await engine.play(ref);
+  }
+  settle();
+  emit('transport');
+}
+
+function toStart() { if (S.rec) return; seek(r0()); if (!S.playing) { timeline.followPlayhead(); } S.view.t0 = Math.min(S.view.t0, -0.5); }
+
+function toggleLoop() { S.loop = !S.loop; emit('transport'); }
+
+/* ---------- editing actions ---------- */
+function split() {
+  if (!S.project || S.rec) return;
+  const ref = engine.now();
+  const t = selTrack();
+  if (!t) { toast('先選取一個聲部或片段，再切開'); return; }
+  const sc = selClip();
+  const targets = sc ? [sc] : t.clips.filter((c) => c.at < ref && ref < c.at + (c.out - c.in) * (c.loops || 1));
+  let did = false;
+  edit(() => {
+    for (const c of targets) {
+      const r = splitClip(c, ref);
+      if (!r) continue;
+      const i = t.clips.indexOf(c);
+      t.clips.splice(i, 1, ...r.left, ...r.right);
+      did = true;
+      if (S.sel.clip === c.id) S.sel.clip = r.right[0].id;
+    }
+  });
+  if (!did) toast('播放頭不在片段上');
+}
+
+function deleteClip() {
+  const sc = selClip(), t = selTrack();
+  if (!sc || !t) return;
+  edit(() => { t.clips.splice(t.clips.indexOf(sc), 1); S.sel.clip = null; });
+}
+
+function bumpLoops(d) {
+  const sc = selClip();
+  if (!sc) return;
+  edit(() => { sc.loops = clamp((sc.loops || 1) + d, 1, 64); });
+}
+
+let armTimer = 0;
+function headAction(act, key) {
+  const t = track(key);
+  if (!t) return;
+  if (act === 'mute') edit(() => { t.mute = !t.mute; });
+  else if (act === 'solo') { if (S.solo.has(key)) S.solo.delete(key); else S.solo.add(key); S.dirtyAudio = true; emit('project'); }
+  else if (act === 'del') {
+    if (S.armed === key) { clearTimeout(armTimer); S.armed = null; edit((p) => removeTrack(p, key)); }
+    else { S.armed = key; emit('sel'); clearTimeout(armTimer); armTimer = setTimeout(() => { S.armed = null; emit('sel'); }, 3000); }
+  }
+}
+
+/* ---------- import ---------- */
+async function importFiles(files) {
+  if (!files.length || !S.project) return;
+  toast('匯入中…', 1800);
+  const entries = [];
+  for (const f of files) {
+    try { entries.push(await addMedia(S.project.id, f, { kind: 'import', name: f.name })); }
+    catch { toast(`無法讀取：${f.name}`, 3500, 'err'); }
+  }
+  if (!entries.length) return;
+  const target = S.sel.track;
+  edit((p) => {
+    entries.forEach((e, i) => {
+      let tr = i === 0 && target ? p.tracks.find((t) => t.key === target) : null;
+      if (!tr) tr = addTrack(p);
+      tr.clips.push(mkClip(e.id, 0, e.dur, S.playhead));
+      if (i === entries.length - 1) S.sel = { track: tr.key, clip: tr.clips[tr.clips.length - 1].id };
+    });
+  });
+  toast(`已匯入 ${entries.length} 個檔案`);
+}
+
+/* ---------- recording UI ---------- */
+function recKindPicker() {
+  if (S.exporting) return;
+  if (S.rec) { stopRecording(preview, () => {}); return; }
+  const pop = $('rec-pop');
+  pop.hidden = !pop.hidden;
+}
+async function recordWith(kind) {
+  $('rec-pop').hidden = true;
+  await unlockAudio();
+  await startRecording(kind, preview);
+}
+
+/* ---------- export ---------- */
+function setRing(p, cls = '') {
+  const b = $('btn-export');
+  $('ring-arc').style.strokeDashoffset = String(131.9 * (1 - p));
+  b.classList.toggle('done', cls === 'done');
+  b.classList.toggle('err', cls === 'err');
+}
+
+async function runExport(draft) {
+  if (S.exporting || S.rec || !S.project) return;
+  if (!S.project.tracks.some((t) => t.clips.length)) { toast('還沒有任何片段可以匯出'); return; }
+  await unlockAudio();
+  if (S.playing) engine.pause();
+  exportSignal.cancel = false;
+  S.exporting = { progress: 0, msg: '準備中', draft };
+  $('export-overlay').hidden = false;
+  document.body.classList.add('exporting');
+  setRing(0);
+  const t0 = performance.now();
+  try {
+    const res = await exportVideo(S.project, {
+      draft, signal: exportSignal,
+      onProgress: (p, m) => { S.exporting.progress = p; S.exporting.msg = m; $('export-msg').textContent = (draft ? '草稿 · ' : '成品 · ') + m + '\n請保持螢幕開啟'; setRing(p); },
+    });
+    const id = 'r_' + Date.now().toString(36);
+    await db.putMedia({ id, project: S.project.id, kind: 'render', blob: res.blob, mime: res.mime, dur: res.dur, name: res.name, created: Date.now() });
+    const rec = { id, name: res.name, size: res.blob.size, draft, at: Date.now(), mime: res.mime, dur: res.dur };
+    mutateQuiet((p) => { p.renders = [...(p.renders || []), rec]; });
+    window.__acaloop.lastBlob = res.blob;
+    window.__acaloop.lastExport = { name: res.name, size: res.blob.size, mime: res.mime, draft, seconds: (performance.now() - t0) / 1000, lufs: res.loudness && res.loudness.after };
+    setRing(1, 'done');
+    openExportDone(app, { ...rec, blob: res.blob, loudness: res.loudness });
+  } catch (e) {
+    if (e && e.message === 'cancel') { toast('已取消匯出'); setRing(0); }
+    else { console.warn('export failed', e); window.__acaloop.lastExportError = String(e && e.message || e); setRing(1, 'err'); toast('匯出失敗：' + (e && e.message === 'nomr' ? '此瀏覽器不支援錄製' : '請再試一次'), 5000, 'err'); }
+  } finally {
+    S.exporting = null;
+    $('export-overlay').hidden = true;
+    document.body.classList.remove('exporting');
+    settle();
+  }
+}
+
+/* ---------- UI refresh ---------- */
+function refreshTitle() { $('proj-name').textContent = (S.project && S.project.title) || '未命名'; }
+function refreshLatency() { $('lat-ms').textContent = S.latency ? S.latency + '' : ''; }
+function refreshTarget() {
+  const el = $('rec-target');
+  if (S.rec) { el.textContent = S.rec.phase === 'rec' ? '錄製中…' : S.rec.phase === 'count' ? '倒數中…' : '處理中…'; return; }
+  const t = selTrack();
+  el.textContent = t ? `錄到：${t.en}${t.zh ? ' ' + t.zh : ''}` : '錄到：新聲部';
+}
+
+let lastTc = '';
+function refreshAll() {
+  if (!S.project) return;
+  refreshTitle(); refreshTarget(); refreshLatency();
+  const bpm = $('bpm');
+  if (document.activeElement !== bpm) bpm.value = S.project.tempo.bpm > 0 ? String(S.project.tempo.bpm) : '';
+  $('btn-metro').setAttribute('aria-pressed', String(S.metro));
+  $('btn-snap').setAttribute('aria-pressed', String(S.snap));
+  $('btn-loop').setAttribute('aria-pressed', String(S.loop));
+  $('btn-play').setAttribute('aria-pressed', String(S.playing));
+  $('btn-play').querySelector('use').setAttribute('href', S.playing ? '#i-pause' : '#i-play');
+  $('btn-undo').disabled = !canUndo();
+  $('btn-redo').disabled = !canRedo();
+  $('empty-hint').hidden = S.project.tracks.length > 0;
+  const sc = selClip();
+  $('clipbar').hidden = !sc;
+  if (sc) $('cb-loops').textContent = '×' + (sc.loops || 1);
+  $('btn-rec').setAttribute('aria-label', S.rec ? '停止錄製' : '錄製');
+  const busy = !!S.exporting;
+  for (const id of ['btn-draft', 'btn-export']) $(id).disabled = busy;
+  lastTc = '';
+}
+
+let lastHidden = 0;
+on((type) => {
+  if (type === 'open') lastHidden = 0;
+  if (type === 'project' && S.project) {
+    const hidden = S.project.tracks.filter((t) => t.slot === null || t.slot === undefined).length;
+    if (hidden > lastHidden) toast('格子已滿：多出的聲部不會出現在影片中', 4500);
+    lastHidden = hidden;
+  }
+  if (type === 'project' || type === 'sel' || type === 'open' || type === 'rec' || type === 'transport') refreshAll();
+  if (type === 'project') settle();
+  if (type === 'sel') settle();
+});
+
+/* ---------- main loop ---------- */
+let loopGuard = false;
+function tick() {
+  requestAnimationFrame(tick);
+  if (!S.project) return;
+  const now = performance.now();
+  if (S.playing) {
+    S.playhead = engine.now();
+    engine.pump();
+    if (S.dirtyAudio && !S.drag) { engine.reschedule(); S.dirtyAudio = false; }
+    if (!S.rec) {
+      if (S.loop) {
+        const [a, b] = loopRange(S.project, selClip());
+        if (S.playhead >= b && !loopGuard) { loopGuard = true; engine.play(a).then(() => { loopGuard = false; }); }
+      } else if (S.playhead >= musicEnd(S.project) + C.endCard) {
+        engine.pause(); S.playhead = musicEnd(S.project) + C.endCard; refreshAll();
+      }
+    }
+    timeline.followPlayhead();
+    timeline.dirty = true;
+  }
+  const tc = fmtTime(S.playhead - r0());
+  if (tc !== lastTc) { lastTc = tc; $('timecode').textContent = tc; }
+  if (S.exporting) return;
+  if (S.playing || S.rec || preview.live || now < settleUntil || preview.dirty) { preview.render(S.playhead, S.playing); preview.dirty = false; }
+  if (timeline.dirty) timeline.draw();
+}
+
+/* ---------- wiring ---------- */
+function bind() {
+  $('btn-project').onclick = () => openProjectSheet(app);
+  $('btn-import').onclick = () => $('file').click();
+  $('file').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; await importFiles(f); };
+  $('btn-draft').onclick = () => runExport(true);
+  $('btn-export').onclick = () => runExport(false);
+  $('btn-export-cancel').onclick = () => { exportSignal.cancel = true; };
+  $('btn-rec').onclick = recKindPicker;
+  $('rec-cam').onclick = () => recordWith('av');
+  $('rec-mic').onclick = () => recordWith('a');
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#rec-wrap')) $('rec-pop').hidden = true; });
+  const bpm = $('bpm');
+  const commitBpm = () => {
+    const v = clamp(parseInt(bpm.value, 10) || 0, 0, 300);
+    bpm.value = v > 0 ? String(v) : '';
+    if (v !== S.project.tempo.bpm) edit((p) => { p.tempo.bpm = v; });
+  };
+  bpm.onchange = commitBpm;
+  bpm.addEventListener('keydown', (e) => { if (e.key === 'Enter') bpm.blur(); });
+  $('btn-metro').onclick = () => { S.metro = !S.metro; saveSetting('metro', S.metro); refreshAll(); };
+  $('btn-snap').onclick = () => { S.snap = !S.snap; saveSetting('snap', S.snap); refreshAll(); };
+  $('btn-latency').onclick = () => openLatencySheet(app);
+  $('btn-arrange').onclick = () => openArrangeSheet(app);
+  $('btn-help').onclick = openHelpSheet;
+  $('btn-start').onclick = toStart;
+  $('btn-play').onclick = togglePlay;
+  $('btn-loop').onclick = toggleLoop;
+  $('btn-cut').onclick = split;
+  $('btn-undo').onclick = async () => { await undo(); };
+  $('btn-redo').onclick = async () => { await redo(); };
+  $('cb-del').onclick = deleteClip;
+  $('cb-loop+').onclick = () => bumpLoops(1);
+  $('cb-loop-').onclick = () => bumpLoops(-1);
+  $('preview').onclick = () => { if (!S.rec) togglePlay(); };
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || sheetOpen()) return;
+    const k = e.key.toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && k === 'z') { e.preventDefault(); (e.shiftKey ? redo() : undo()); return; }
+    if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+    if (mod) return;
+    const map = {
+      ' ': togglePlay, home: toStart, r: recKindPicker, s: split, l: toggleLoop,
+      delete: deleteClip, backspace: deleteClip,
+      m: () => { const t = selTrack(); if (t) headAction('mute', t.key); },
+      '+': () => timeline.zoom(1.3), '=': () => timeline.zoom(1.3), '-': () => timeline.zoom(1 / 1.3), _: () => timeline.zoom(1 / 1.3),
+      arrowleft: () => seek(S.playhead - (e.shiftKey ? 1 : 1 / 30)), arrowright: () => seek(S.playhead + (e.shiftKey ? 1 : 1 / 30)),
+    };
+    if (map[k]) { e.preventDefault(); map[k](); }
+  });
+  window.addEventListener('resize', () => { preview.resize(); timeline.resize(); });
+  document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  window.addEventListener('pagehide', saveNow);
+  // iOS unlocks audio on the first touch
+  document.addEventListener('pointerdown', () => unlockAudio().catch(() => {}), { once: true });
+}
+
+/* ---------- boot ---------- */
+async function boot() {
+  window.__acaloop = { S, media, engine, edit, addTrack, mkClip };
+  preview = new Preview($('preview'), $('pool'));
+  timeline = new Timeline(app);
+  window.__acaloop.timeline = timeline;
+  window.__acaloop.preview = preview;
+  bind();
+  await loadSettings();
+  requestPersistence();
+  const list = await db.listProjects();
+  const last = await db.getSetting('last');
+  if (list.length) await openProject(list.find((p) => p.id === last) ? last : list[0].id);
+  else await createProject('');
+  app.onProjectOpened();
+  requestAnimationFrame(tick);
+  if (!(await db.getSetting('seenTip', false))) setTimeout(openFirstRunTip, 400);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  document.documentElement.dataset.ready = '1';
+}
+
+window.addEventListener('error', (e) => console.error('uncaught', e.message));
+boot().catch((e) => { console.error('boot failed', e); toast('啟動失敗：' + e.message, 8000, 'err'); });
+export { icon, closeSheet };

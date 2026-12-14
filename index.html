@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>AcaLoop</title>
+<meta name="description" content="AcaLoop：在手機上錄製一人多聲部阿卡貝拉直式音樂影片 / One-person a cappella multitrack video editor for phones.">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1E2425" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AcaLoop">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="row a">
+      <button id="btn-project" class="proj" aria-label="專案選單">
+        <svg class="ic"><use href="#i-logo"/></svg>
+        <span class="pname"><b id="proj-name">AcaLoop</b><small id="rec-target">錄到：新聲部</small></span>
+        <svg class="ic sm"><use href="#i-chevron"/></svg>
+      </button>
+      <button id="btn-import" class="key" aria-label="匯入影片或音訊"><svg class="ic"><use href="#i-import"/></svg></button>
+      <button id="btn-draft" class="key" aria-label="草稿匯出（快速預覽）"><svg class="ic"><use href="#i-draft"/></svg></button>
+      <button id="btn-export" class="dome sage ringed" aria-label="匯出成品">
+        <svg class="ring" viewBox="0 0 48 48"><circle class="trk" cx="24" cy="24" r="21"/><circle id="ring-arc" class="arc" cx="24" cy="24" r="21"/></svg>
+        <svg class="ic"><use href="#i-film"/></svg>
+      </button>
+    </div>
+    <div class="row b">
+      <div id="rec-wrap">
+        <button id="btn-rec" class="dome blush" aria-label="錄製"><svg class="ic"><use href="#i-rec"/></svg></button>
+        <div id="rec-pop" hidden>
+          <button id="rec-cam" class="dome blush sm" aria-label="相機：錄影加錄音"><svg class="ic"><use href="#i-cam"/></svg></button>
+          <button id="rec-mic" class="dome blush sm" aria-label="麥克風：只錄音"><svg class="ic"><use href="#i-mic"/></svg></button>
+        </div>
+      </div>
+      <label class="bpm" aria-label="每分鐘拍數 BPM"><input id="bpm" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="BPM" autocomplete="off"></label>
+      <button id="btn-metro" class="key latch" aria-label="節拍器" aria-pressed="false"><svg class="ic"><use href="#i-metronome"/></svg><i class="led"></i></button>
+      <button id="btn-snap" class="key latch" aria-label="吸附" aria-pressed="true"><svg class="ic"><use href="#i-magnet"/></svg><i class="led"></i></button>
+      <button id="btn-latency" class="key" aria-label="延遲校準"><svg class="ic"><use href="#i-latency"/></svg><span id="lat-ms" class="num"></span></button>
+      <button id="btn-arrange" class="key" aria-label="編排：主唱、版面、混音"><svg class="ic"><use href="#i-sliders"/></svg></button>
+      <button id="btn-help" class="key" aria-label="說明"><svg class="ic"><use href="#i-help"/></svg></button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="preview-wrap" aria-label="預覽">
+      <div id="preview-frame">
+        <canvas id="preview" aria-label="9:16 預覽"></canvas>
+        <div id="export-overlay" hidden>
+          <div class="msg" id="export-msg"></div>
+          <button id="btn-export-cancel" class="pill">取消</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="timeline" aria-label="時間軸">
+      <div id="tl-scroll">
+        <div id="tl-ruler-row">
+          <div class="corner">
+            <button id="btn-zoom-out" class="key flat" aria-label="縮小"><svg class="ic"><use href="#i-minus"/></svg></button>
+            <button id="btn-zoom-in" class="key flat" aria-label="放大"><svg class="ic"><use href="#i-plus"/></svg></button>
+          </div>
+          <canvas id="ruler"></canvas>
+        </div>
+        <div id="tl-body">
+          <div id="heads"></div>
+          <div id="lanes-wrap"><canvas id="lanes"></canvas></div>
+        </div>
+      </div>
+      <div id="empty-hint" hidden>
+        <svg class="ic big"><use href="#i-drop"/></svg>
+        <p>錄下第一軌，或匯入影片</p>
+      </div>
+      <div id="clipbar" hidden>
+        <button id="cb-loop-" class="key" aria-label="減少循環"><svg class="ic"><use href="#i-minus"/></svg></button>
+        <span id="cb-loops" class="num lcd">×1</span>
+        <button id="cb-loop+" class="key" aria-label="增加循環"><svg class="ic"><use href="#i-plus"/></svg></button>
+        <button id="cb-del" class="key" aria-label="刪除片段"><svg class="ic"><use href="#i-trash"/></svg></button>
+      </div>
+    </section>
+  </main>
+
+  <footer id="transport">
+    <button id="btn-start" class="key" aria-label="回到開頭 (Home)"><svg class="ic"><use href="#i-to-start"/></svg></button>
+    <button id="btn-play" class="key big latch" aria-label="播放／暫停 (空白鍵)"><svg class="ic"><use href="#i-play"/></svg><i class="led"></i></button>
+    <div id="timecode" class="lcd num" aria-label="時間碼">00:00.00</div>
+    <button id="btn-loop" class="key latch" aria-label="循環播放 (L)" aria-pressed="false"><svg class="ic"><use href="#i-loop"/></svg><i class="led"></i></button>
+    <button id="btn-cut" class="key" aria-label="在播放頭切開 (S)"><svg class="ic"><use href="#i-cut"/></svg></button>
+    <button id="btn-undo" class="key" aria-label="復原 (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+    <button id="btn-redo" class="key" aria-label="重做 (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+  </footer>
+</div>
+
+<div id="pool" aria-hidden="true"></div>
+<div id="sheet-root"></div>
+<div id="toasts" aria-live="polite"></div>
+<input id="file" type="file" accept="video/*,audio/*" multiple hidden>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

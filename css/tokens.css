@@ -1,0 +1,46 @@
+/* Design tokens (ported from defaults.json "ui"). Palette: blush / peach / stone / sage / slate on pure white. */
+:root {
+  color-scheme: light dark;
+  --blush: #EDAFB8; --peach: #F7E1D7; --stone: #DEDBD2; --sage: #B0C4B1; --slate: #4A5759;
+  --bg: #FFFFFF; --panel: #FCFBF9; --raised: #FFFFFF; --sunken: #F4F2EE;
+  --line: #EEEBE5; --line-strong: #DEDBD2;
+  --text: #4A5759; --text-dim: #7E8B8C; --text-off: #B4BAB8;
+  --accent: #729475; --rec: #D9707E; --ok: #729475;
+  --sh-raise: 0 1px 0 rgba(255,255,255,.9) inset, 0 1px 2px rgba(74,87,89,.10), 0 4px 10px rgba(74,87,89,.08);
+  --sh-press: inset 2px 3px 6px rgba(74,87,89,.16), inset -1px -1px 2px rgba(255,255,255,.9);
+  --sh-inset: inset 2px 5px 10px rgba(74,87,89,.10);
+  --sh-float: 0 12px 32px rgba(74,87,89,.14), 0 2px 6px rgba(74,87,89,.06);
+  --key-hover: #F4F2ED; --led: 5px; --led-off: #E4E0D8;
+  --glow-sage: 0 0 0 1px rgba(114,148,117,.22), 0 0 6px 1px rgba(176,196,177,.95);
+  --glow-blush: 0 0 0 1px rgba(217,112,126,.22), 0 0 6px 1px rgba(237,175,184,.95);
+  --dome-blush: radial-gradient(circle at 50% 28%, #FBE7EA 0%, #EDAFB8 58%, #E39CA7 100%);
+  --dome-rec: radial-gradient(circle at 50% 28%, #F3BCC4 0%, #D9707E 62%, #C9606E 100%);
+  --dome-sage: radial-gradient(circle at 50% 28%, #EAF1EA 0%, #B0C4B1 62%, #9CB39E 100%);
+  --sh-dome: inset 0 -2px 4px rgba(74,87,89,.14), 0 1px 2px rgba(74,87,89,.14), 0 4px 10px rgba(74,87,89,.10);
+  --sh-slot: inset 1px 2px 3px rgba(74,87,89,.16), inset 0 -1px 0 rgba(255,255,255,.9);
+  --t-soft: 400ms; --t-fast: 120ms; --t-mid: 200ms; --t-pop: 320ms;
+  --ease-soft: ease-in-out; --ease: cubic-bezier(.2,.8,.2,1);
+  --r-sm: 8px; --r-md: 14px; --r-card: 18px; --r-lg: 25px; --r-pill: 999px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+  --fs-xs: 11px; --fs-sm: 13px; --fs-md: 16px; --fs-lg: 24px;
+  --font-num: "Montserrat", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --font-ui: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --track-h: 76px; --head-w: 128px; --ruler-h: 36px;
+  --hit: 44px;
+  --clip-fill-a: .26;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1E2425; --panel: #252C2D; --raised: #2B3334; --sunken: #192021;
+    --line: #323B3C; --line-strong: #3B4344;
+    --text: #EDE9E3; --text-dim: #A3AEAE; --text-off: #5E6869;
+    --peach: #3A3130; --stone: #3B4344; --accent: #B0C4B1; --rec: #EDAFB8; --ok: #B0C4B1;
+    --sh-raise: 0 1px 0 rgba(255,255,255,.07) inset, 0 1px 2px rgba(0,0,0,.45), 0 4px 12px rgba(0,0,0,.35);
+    --sh-press: inset 2px 3px 6px rgba(0,0,0,.45), inset -1px -1px 2px rgba(255,255,255,.04);
+    --sh-inset: inset 2px 5px 10px rgba(0,0,0,.35);
+    --sh-float: 0 12px 32px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4);
+    --key-hover: #323B3C; --led-off: #3A4344;
+    --sh-slot: inset 1px 2px 3px rgba(0,0,0,.4), inset 0 -1px 0 rgba(255,255,255,.04);
+    --clip-fill-a: .22;
+  }
+}
