@@ -1,4 +1,5 @@
-// Pick a MediaRecorder mimeType. Safari/iOS prefers mp4; Chromium/Firefox prefer webm.
+// Pick a MediaRecorder mimeType. Video prefers mp4 (H.264/AAC, plays everywhere and saves to the iPhone camera roll) whenever supported
+// (Safari, Chrome 126+); otherwise webm. Audio-only takes keep webm first outside Safari.
 export function isSafari(ua = '') {
   return /safari/i.test(ua) && !/chrome|chromium|crios|fxios|android|edg/i.test(ua);
 }
@@ -10,7 +11,7 @@ export function pickMime(kind, isSupported, ua = '') {
   const mp4A = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4'];
   const safari = isSafari(ua);
   const list = kind === 'av'
-    ? (safari ? [...mp4V, ...webmV] : [...webmV, ...mp4V])
+    ? [...mp4V, ...webmV]
     : (safari ? [...mp4A, ...webmA] : [...webmA, ...mp4A]);
   for (const m of list) if (isSupported(m)) return m;
   return '';

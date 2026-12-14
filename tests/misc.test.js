@@ -38,7 +38,8 @@ test('mime selection per browser', () => {
   assert.ok(isSafari(safariUa));
   assert.ok(!isSafari(chromeUa));
   assert.match(pickMime('av', all, safariUa), /^video\/mp4/);
-  assert.match(pickMime('av', all, chromeUa), /^video\/webm/);
+  assert.match(pickMime('av', all, chromeUa), /^video\/mp4/);
+  assert.match(pickMime('av', (m) => m.startsWith('video/webm'), chromeUa), /^video\/webm/);
   assert.match(pickMime('a', all, safariUa), /^audio\/mp4/);
   assert.match(pickMime('a', onlyWebm, safariUa), /^audio\/webm/);
   assert.equal(pickMime('a', () => false), '');

@@ -3,12 +3,12 @@ import { installIcons, icon } from './icons.js';
 import { S, on, emit, edit, track, selClip, selTrack, findClip, undo, redo, canUndo, canRedo, openProject, createProject, loadSettings, saveSetting, saveNow, mutateQuiet, media } from './state.js';
 import { db, requestPersistence } from './db.js';
 import { engine } from './engine.js';
-import { unlockAudio } from './audio.js';
+import { unlockAudio, resumeCtx, onAudioInterrupt } from './audio.js';
 import { Preview } from './preview.js';
 import { Timeline } from './ui/timeline.js';
 import { openProjectSheet, openTrackSheet, openArrangeSheet, openLatencySheet, openHelpSheet, openFirstRunTip, openExportDone } from './ui/sheets.js';
 import { sheetOpen, closeSheet } from './ui/dom.js';
-import { startRecording, stopRecording, cancelRecording } from './recorder.js';
+import { startRecording, stopRecording, cancelRecording, interruptRecording } from './recorder.js';
 import { addMedia } from './media.js';
 import { exportVideo } from './exporter.js';
 import { addTrack, removeTrack } from './core/schema.js';
@@ -22,6 +22,48 @@ import { frames } from './framecache.js';
 
 const $ = (id) => document.getElementById(id);
 installIcons();
+
+/* ---------- service worker + update flow (independent of boot() succeeding) ---------- */
+let swReg = null;
+let lastSwCheck = 0;
+let updateToast = null;
+function checkForUpdate(force = false) {
+  const now = Date.now();
+  if (!swReg || (!force && now - lastSwCheck < 60000)) return;
+  lastSwCheck = now;
+  swReg.update().catch(() => {});
+}
+function offerUpdate() {
+  if (updateToast) return;
+  updateToast = toast('有新版本，點此更新', 0, '', { onClick: () => {
+    updateToast = null;
+    // never reload under a recording or an export
+    if (S.rec || S.exporting) { toast('錄製或匯出結束後再按一次更新', 3500); offerUpdate(); return; }
+    try { saveNow(); } catch { /* best effort */ }
+    location.reload();
+  } });
+}
+function setupServiceWorker() {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const sw = navigator.serviceWorker;
+    const hadController = !!sw.controller; // false on the very first install: no banner then
+    sw.addEventListener('controllerchange', () => { if (hadController) offerUpdate(); });
+    sw.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      swReg = reg;
+      window.__swReg = reg;
+      if (reg.waiting && sw.controller) offerUpdate();
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (!w) return;
+        w.addEventListener('statechange', () => { if (w.state === 'installed' && sw.controller) offerUpdate(); });
+      });
+      checkForUpdate(true);
+    }).catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+  } catch { /* the app works without a service worker */ }
+}
+setupServiceWorker();
 
 let preview, timeline;
 let settleUntil = 0;
@@ -369,12 +411,32 @@ function bind() {
   $('rec-mic').onclick = () => recordWith('a');
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#rec-wrap')) $('rec-pop').hidden = true; });
   const bpm = $('bpm');
+  const setBpm = (v) => { if (S.project && v !== S.project.tempo.bpm) edit((p) => { p.tempo.bpm = v; }); };
+  // inputmode=numeric has no Done key on iOS, so `change` may never fire: commit while typing (debounced) as well
+  let bpmTimer = 0;
+  bpm.addEventListener('input', () => {
+    clearTimeout(bpmTimer);
+    bpmTimer = setTimeout(() => {
+      const n = parseInt(bpm.value, 10);
+      if (n >= 30 && n <= 300) setBpm(n);
+    }, 400);
+  });
   const commitBpm = () => {
-    const v = clamp(parseInt(bpm.value, 10) || 0, 0, 300);
+    clearTimeout(bpmTimer);
+    const raw = parseInt(bpm.value, 10) || 0;
+    const v = raw > 0 ? clamp(raw, 30, 300) : 0;
     bpm.value = v > 0 ? String(v) : '';
-    if (v !== S.project.tempo.bpm) edit((p) => { p.tempo.bpm = v; });
+    setBpm(v);
   };
   bpm.onchange = commitBpm;
+  bpm.addEventListener('blur', commitBpm);
+  // tapping anywhere outside a text field dismisses the keyboard (and so commits)
+  document.addEventListener('pointerdown', (e) => {
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && e.target !== a && !e.target.closest('label')) a.blur();
+  }, true);
+  // iOS ignores user-scalable=no: block pinch-zoom of the page itself
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
   bpm.addEventListener('keydown', (e) => { if (e.key === 'Enter') bpm.blur(); });
   $('btn-metro').onclick = () => { S.metro = !S.metro; saveSetting('metro', S.metro); refreshAll(); };
   $('btn-snap').onclick = () => { S.snap = !S.snap; saveSetting('snap', S.snap); refreshAll(); };
@@ -418,10 +480,28 @@ function bind() {
   });
   window.addEventListener('resize', () => { preview.resize(); timeline.resize(); });
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saveNow();
+    else resumeCtx().catch(() => {});
+  });
+  // phone call / app switch: the context leaves "running"; pause so the playhead and the UI stay consistent
+  onAudioInterrupt(() => {
+    if (S.rec) { interruptRecording(); return; }
+    if (engine.playing) { engine.pause(); settle(); emit('transport'); }
+  });
+  // output route changed (e.g. Bluetooth headphones): latency may differ now
+  let devTimer = 0;
+  try {
+    navigator.mediaDevices.addEventListener('devicechange', () => {
+      clearTimeout(devTimer);
+      devTimer = setTimeout(() => { if (!S.rec && S.project) toast('音訊裝置已變更；若改用藍牙耳機，建議重新校準延遲', 5000); }, 1200);
+    });
+  } catch { /* no mediaDevices */ }
   window.addEventListener('pagehide', saveNow);
   // iOS unlocks audio on the first touch
   document.addEventListener('pointerdown', () => unlockAudio().catch(() => {}), { once: true });
+  // later gestures revive a context that an interruption left suspended
+  document.addEventListener('pointerdown', () => { resumeCtx().catch(() => {}); });
 }
 
 /* ---------- boot ---------- */
@@ -452,7 +532,6 @@ async function boot() {
   app.onProjectOpened();
   requestAnimationFrame(tick);
   if (!(await db.getSetting('seenTip', false))) setTimeout(openFirstRunTip, 400);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   document.documentElement.dataset.ready = '1';
 }
 

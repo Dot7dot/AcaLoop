@@ -1,5 +1,5 @@
 // Service worker: cache the app shell so AcaLoop works offline after the first visit.
-const VERSION = 'acaloop-v5';
+const VERSION = 'acaloop-v6';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/tokens.css', 'css/app.css',
   'js/main.js', 'js/icons.js', 'js/state.js', 'js/db.js', 'js/audio.js', 'js/media.js', 'js/engine.js', 'js/mixgraph.js',
@@ -12,24 +12,40 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache:'reload' bypasses the HTTP cache (GitHub Pages sends max-age=600) so a new version never precaches stale files
+  e.waitUntil(caches.open(VERSION)
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// stale-while-revalidate for same-origin GETs; navigations fall back to the cached shell
+const NET_TIMEOUT = 3000;
+
+// Network-first with a short timeout, falling back to the cache. Online users therefore always get the newest
+// files (revalidated with the server, never the 10-minute HTTP cache); offline or on a bad connection the cached
+// shell is used. The cache write is kept alive with waitUntil so iOS does not kill it mid-way.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(caches.open(VERSION).then(async (cache) => {
-    const hit = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then((res) => { if (res && res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
-    if (hit) { net.catch(() => {}); return hit; }
-    const res = await net;
-    if (res) return res;
-    if (req.mode === 'navigate') return cache.match('index.html');
-    return new Response('', { status: 504 });
-  }));
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    const fromCache = async () => (await cache.match(req, { ignoreSearch: true }))
+      || (req.mode === 'navigate' ? await cache.match('index.html') : null)
+      || new Response('', { status: 504 });
+    const net = fetch(req, { cache: 'no-cache' }).then((res) => {
+      if (res && res.ok) e.waitUntil(cache.put(req, res.clone()).catch(() => {}));
+      return res;
+    });
+    net.catch(() => {});
+    let timer;
+    const timeout = new Promise((r) => { timer = setTimeout(() => r(null), NET_TIMEOUT); });
+    try {
+      const res = await Promise.race([net, timeout]);
+      if (res) return res.ok || res.status === 304 ? res : ((await cache.match(req, { ignoreSearch: true })) || res);
+    } catch { /* offline: fall through */ } finally { clearTimeout(timer); }
+    return fromCache();
+  })());
 });

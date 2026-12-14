@@ -84,52 +84,65 @@ export async function openProjectSheet(app) {
 
 /* ---------- track details ---------- */
 export function openTrackSheet(app, key) {
-  const t = track(key);
-  if (!t) return;
+  if (!track(key)) return;
+  let off = () => {};
   openSheet('聲部', (c, api) => {
-    const P = S.project;
+    // always resolve the track from the live project: undo/redo replaces S.project (and its track objects)
+    const T = () => track(key);
+    let P = S.project;
+    const rebuild = () => { const y = c.scrollTop; fill(); c.scrollTop = y; };
+    off = on((type) => {
+      if (type !== 'project' || !c.isConnected || S.project === P) return;
+      if (!T()) { api.close(); return; }
+      rebuild();
+    });
     const fill = () => {
+    P = S.project;
+    const t = T();
+    if (!t) { api.close(); return; }
     c.innerHTML = '';
     c.append(h('div', { class: 'fieldrow' },
-      h('div', { style: 'flex:3' }, field('英文標籤（最多 24 字）', t.en, 24, (v) => edit(() => { if (v) t.en = v; }))),
-      h('div', { style: 'flex:2' }, field('中文標籤（最多 12 字）', t.zh, 12, (v) => edit(() => { t.zh = v; })))));
+      h('div', { style: 'flex:3' }, field('英文標籤（最多 24 字）', t.en, 24, (v) => edit(() => { const x = T(); if (x && v) x.en = v; }))),
+      h('div', { style: 'flex:2' }, field('中文標籤（最多 12 字）', t.zh, 12, (v) => edit(() => { const x = T(); if (x) x.zh = v; })))));
     c.append(h('h3', {}, '降噪（戶外錄音的環境噪音）'));
-    c.append(denoiseControls(app, t));
+    c.append(denoiseControls(app, T));
     c.append(h('h3', {}, '角色（混音預設會依角色調整）'));
     c.append(chipRow(ROLES.map((r) => ({ id: r.id, label: r.zh })), t.role, (id) => {
-      edit(() => { t.role = id; applyPresetToTrack(S.project, t); });
+      edit(() => { const x = T(); if (x) { x.role = id; applyPresetToTrack(S.project, x); } });
       fill();
     }));
     if (P.layout.lead) {
       c.append(h('h3', {}, '主唱'));
       if (t.slot === 'lead') c.append(h('p', {}, '這個聲部目前是主唱（先全螢幕，再縮成大格）。'));
-      else c.append(h('button', { class: 'pill', html: icon('star') + ' 設為主唱', onClick: () => { edit(() => setLead(P, key)); api.close(); } }));
+      else c.append(h('button', { class: 'pill', html: icon('star') + ' 設為主唱', onClick: () => { edit(() => setLead(S.project, key)); api.close(); } }));
     }
     c.append(h('h3', {}, '音量（以百分比累乘）'));
     const lcd = h('div', { class: 'lcd num' }, Math.round(volMult(t) * 100) + '%');
-    const bump = (pct) => { edit(() => applyPercent(t, pct)); lcd.textContent = Math.round(volMult(t) * 100) + '%'; };
+    const bump = (pct) => { edit(() => { const x = T(); if (x) applyPercent(x, pct); }); const x = T(); if (x) lcd.textContent = Math.round(volMult(x) * 100) + '%'; };
     c.append(h('div', { class: 'stepper' },
       h('button', { class: 'pill', onClick: () => bump(-10) }, '−10%'),
       lcd,
       h('button', { class: 'pill', onClick: () => bump(10) }, '+10%'),
-      h('button', { class: 'pill', onClick: () => { const p = pctBetween(trackGainLin(t), 1); if (p) bump(p); } }, '100%')));
+      h('button', { class: 'pill', onClick: () => { const x = T(); const p = x && pctBetween(trackGainLin(x), 1); if (p) bump(p); } }, '100%')));
     if (t.vol_history && t.vol_history.length) c.append(h('p', { style: 'margin-top:8px' }, '調整紀錄：' + t.vol_history.join(' → ')));
     c.append(h('div', { class: 'row-actions' },
       confirmButton('刪除這個聲部', () => { edit((p) => removeTrack(p, key)); api.close(); }, { cls: 'pill danger' })));
     };
     fill();
-  }, { onClose: () => { if (S.abOrig) { S.abOrig = false; S.dirtyAudio = true; } } });
+  }, { onClose: () => { off(); if (S.abOrig) { S.abOrig = false; S.dirtyAudio = true; } } });
 }
 
 const DENOISE_LABELS = [['off', '關'], ['light', '輕'], ['medium', '中'], ['strong', '強']];
 
 /** Segmented denoise control (關／輕／中／強), A/B switch (聽原音／聽降噪後) and live processing status. */
-function denoiseControls(app, t) {
+function denoiseControls(app, getT) {
   const wrap = h('div', { class: 'denoise' });
   const status = h('p', { class: 'dn-status', role: 'status' });
   const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': '降噪強度' });
   const ab = h('div', { class: 'seg ab', role: 'radiogroup', 'aria-label': 'A/B 比較' });
   const refresh = () => {
+    const t = getT();
+    if (!t) return;
     for (const b of seg.children) { const on = b.dataset.id === t.denoise; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
     const active = t.denoise !== 'off';
     for (const b of ab.children) {
@@ -147,7 +160,7 @@ function denoiseControls(app, t) {
     else status.textContent = '準備中…';
   };
   for (const [id, label] of DENOISE_LABELS) {
-    seg.append(h('button', { class: 'seg-b', 'data-id': id, role: 'radio', onClick: () => { if (t.denoise === id) return; edit(() => { t.denoise = id; }); denoiser.syncProject(S.project); S.dirtyAudio = true; refresh(); } }, label));
+    seg.append(h('button', { class: 'seg-b', 'data-id': id, role: 'radio', onClick: () => { const t = getT(); if (!t || t.denoise === id) return; edit(() => { const x = getT(); if (x) x.denoise = id; }); denoiser.syncProject(S.project); S.dirtyAudio = true; refresh(); } }, label));
   }
   for (const [id, label] of [['orig', '聽原音'], ['proc', '聽降噪後']]) {
     ab.append(h('button', { class: 'seg-b', 'data-id': id, role: 'radio', onClick: () => { S.abOrig = id === 'orig'; S.dirtyAudio = true; refresh(); } }, label));
@@ -202,14 +215,39 @@ export function openArrangeSheet(app) {
 /* ---------- renders ---------- */
 async function getBlob(id) { const r = await db.getMedia(id); return r ? r.blob : null; }
 
-export async function shareRender(r) {
+const fileCache = new Map(); // render id -> File, so navigator.share can run synchronously inside the tap (iOS user activation)
+const PRELOAD_MAX = 3;
+const mkFile = (r, blob) => new File([blob], r.name, { type: r.mime || blob.type || 'video/mp4' });
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+
+/** Load a render's File into memory ahead of the tap (keeps only the newest few). */
+export async function prepareShare(r) {
+  if (fileCache.has(r.id)) return fileCache.get(r.id);
   const blob = r.blob || await getBlob(r.id);
-  if (!blob) { toast('找不到檔案'); return; }
-  const file = new File([blob], r.name, { type: r.mime || blob.type || 'video/mp4' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: r.name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  if (!blob) return null;
+  const f = mkFile(r, blob);
+  fileCache.set(r.id, f);
+  while (fileCache.size > PRELOAD_MAX) fileCache.delete(fileCache.keys().next().value);
+  return f;
+}
+
+export function shareRender(r) {
+  const file = r.blob ? mkFile(r, r.blob) : fileCache.get(r.id);
+  if (!file) {
+    // not loaded yet: load now; a second tap shares synchronously (awaiting IndexedDB here would lose user activation)
+    prepareShare(r).then((f) => toast(f ? '已準備好，請再點一次分享' : '找不到檔案'));
+    return;
   }
-  downloadBlob(blob, r.name);
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: r.name }).catch((e) => {
+      if (e && e.name === 'AbortError') return;
+      if (e && e.name === 'NotAllowedError') { toast('請再點一次分享'); return; }
+      toast('分享失敗，可改用下載鍵');
+    });
+    return;
+  }
+  if (isStandalone()) { toast('此裝置無法直接分享，請改用下載鍵'); return; }
+  downloadBlob(file, r.name);
 }
 
 export function downloadBlob(blob, name) {
@@ -223,12 +261,14 @@ function rendersList(app) {
   const P = S.project;
   const wrap = h('div', { class: 'list' });
   if (!P.renders || !P.renders.length) return h('p', {}, '還沒有匯出的影片。');
-  for (const r of [...P.renders].reverse()) {
+  const newest = [...P.renders].reverse();
+  for (const r of newest.slice(0, PRELOAD_MAX)) prepareShare(r).catch(() => {});
+  for (const r of newest) {
     wrap.append(h('div', { class: 'item' },
       h('div', { class: 't' }, h('b', {}, r.name), h('small', {}, `${fmtSize(r.size)} · ${fmtDate(r.at)}${r.draft ? ' · 草稿' : ''}`)),
       h('button', { class: 'key flat k', 'aria-label': '分享', html: icon('share'), onClick: () => shareRender(r) }),
       h('button', { class: 'key flat k', 'aria-label': '下載', html: icon('download'), onClick: async () => downloadBlob(await getBlob(r.id), r.name) }),
-      confirmButton('', async () => { await db.deleteMedia(r.id); mutateQuiet((p) => { p.renders = p.renders.filter((x) => x.id !== r.id); }); wrap.replaceWith(rendersList(app)); },
+      confirmButton('', async () => { await db.deleteMedia(r.id); fileCache.delete(r.id); mutateQuiet((p) => { p.renders = p.renders.filter((x) => x.id !== r.id); }); wrap.replaceWith(rendersList(app)); },
         { cls: 'key flat k', html: icon('trash'), aria: '刪除（再按一次確認）' })));
   }
   return wrap;

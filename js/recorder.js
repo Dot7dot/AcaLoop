@@ -1,7 +1,7 @@
 // Camera / microphone recording with count-in, monitoring and latency compensation.
 import { S, edit, media, selTrack, emit } from './state.js';
 import { engine, click } from './engine.js';
-import { getCtx, resumeCtx } from './audio.js';
+import { getCtx, resumeCtx, setAudioSession } from './audio.js';
 import { addMedia } from './media.js';
 import { addTrack } from './core/schema.js';
 import { mkClip } from './core/time.js';
@@ -10,6 +10,7 @@ import { profileFromCountIn } from './core/denoise.js';
 import { toast } from './toast.js';
 
 let session = null;
+const MIN_TAKE = 0.3; // seconds; shorter takes are accidental taps
 
 /**
  * Tap the microphone stream during the count-in (the singer is silent) to learn the ambient noise.
@@ -66,9 +67,11 @@ export async function startRecording(kind, preview) {
   if (!S.latency) toast('尚未校準延遲：建議先按碼錶鍵校準', 4000);
   let stream;
   try {
+    setAudioSession('play-and-record');
     await resumeCtx();
     stream = await openStream(kind);
   } catch (e) {
+    setAudioSession('playback');
     toast(kind === 'av' ? '無法使用相機或麥克風，請檢查權限' : '無法使用麥克風，請檢查權限', 4000, 'err');
     return;
   }
@@ -82,7 +85,8 @@ export async function startRecording(kind, preview) {
     liveEl = document.createElement('video');
     liveEl.muted = true; liveEl.playsInline = true; liveEl.setAttribute('playsinline', '');
     liveEl.srcObject = stream;
-    liveEl.style.cssText = 'position:fixed;left:-9999px;width:2px;height:2px';
+    // stays inside the viewport (tiny and almost transparent): WebKit may pause off-screen video
+    liveEl.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';
     document.body.appendChild(liveEl);
     try { await liveEl.play(); } catch { /* shown once metadata arrives */ }
   }
@@ -96,8 +100,22 @@ export async function startRecording(kind, preview) {
     preview.live = null;
     document.body.classList.remove('recording');
     session = null;
+    document.removeEventListener('visibilitychange', onHidden);
+    setAudioSession('playback');
   };
   sess.cleanup = cleanup;
+
+  // interruption (track ended/muted by a call or the system, app sent to the background): keep what was recorded
+  const interrupt = () => {
+    if (session !== sess || sess.interrupted) return;
+    sess.interrupted = true;
+    if (S.rec && S.rec.phase === 'rec') { toast('錄音被中斷，已保留目前內容', 4500, 'err'); stopRecording(preview, () => {}); }
+    else if (S.rec && S.rec.phase === 'count') { sess.cancel = true; toast('錄音被中斷', 3000, 'err'); }
+  };
+  sess.interrupt = interrupt;
+  const onHidden = () => { if (document.hidden) interrupt(); };
+  document.addEventListener('visibilitychange', onHidden);
+  for (const t of stream.getTracks()) { t.addEventListener('ended', interrupt); t.addEventListener('mute', interrupt); }
 
   // count-in
   const ctx = getCtx();
@@ -159,6 +177,7 @@ export async function stopRecording(preview, getTarget) {
   sess.cleanup();
   try {
     if (!blob.size) throw new Error('empty');
+    if (lengthSec < MIN_TAKE) { toast('錄音太短，已捨棄'); S.rec = null; emit('rec'); return; }
     const entry = await addMedia(S.project.id, blob, { kind: 'take', durHint: lengthSec, noise: sess.noise });
     const dur = entry.dur || lengthSec;
     const at = rec.at - (S.latency || 0) / 1000;
@@ -176,6 +195,10 @@ export async function stopRecording(preview, getTarget) {
   }
   S.rec = null;
   emit('rec');
+}
+
+export function interruptRecording() {
+  if (session && session.interrupt) session.interrupt();
 }
 
 export function cancelRecording() {
