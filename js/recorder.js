@@ -102,7 +102,7 @@ export async function startRecording(kind, preview) {
   // count-in
   const ctx = getCtx();
   const bpm = S.project.tempo.bpm;
-  const n = bpm > 0 ? Math.max(1, S.project.tempo.beats || 4) : 3;
+  const n = bpm > 0 ? Math.max(1, S.project.tempo.beatsPerBar || S.project.tempo.beats || 4) : 3;
   const dt = bpm > 0 ? 60 / bpm : 1;
   const t0 = ctx.currentTime + 0.05;
   const tap = startNoiseTap(ctx, stream);

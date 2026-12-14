@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cloneClip, makeClipboardItem, snapStart, duplicateStart, pasteClip, duplicateClip, cutClip, uniqueClipId } from '../js/core/clipboard.js';
+import { extractRange, planRangePaste, pasteRange, rangePasteStart, rangeFiles, cloneClip, makeClipboardItem, snapStart, duplicateStart, pasteClip, duplicateClip, cutClip, uniqueClipId } from '../js/core/clipboard.js';
 import { newProject, normalize, addTrack } from '../js/core/schema.js';
 import { mkClip, clipEnd, applyPercent } from '../js/core/time.js';
 
@@ -136,4 +136,88 @@ test('paste honours snapping against existing clips', () => {
   const it = makeClipboardItem(p, a.key, a.clips[1].id); // 1 s long
   const r = pasteClip(p, it, { trackKey: b.key, at: 6.97, snap: true, playhead: 0, tol: 0.05 }); // snaps to the end of clip 1 (7)
   assert.equal(r.clip.at, 7);
+});
+
+/* ---------- bar-range (multi-clip) payloads ---------- */
+
+function rangeProject() {
+  const p = normalize(newProject({ title: 'r' }));
+  p.tempo.bpm = 120; // bar = 2 s
+  const a = addTrack(p), b = addTrack(p), c = addTrack(p);
+  a.clips.push(mkClip('fa', 0, 6, 0));
+  b.clips.push(mkClip('fb', 0, 6, 0, 1));
+  applyPercent(b, 20); b.pan = 0.4;
+  return { p, a, b, c };
+}
+
+test('rangePasteStart snaps to the nearest bar start when the project has a BPM', () => {
+  const { p } = rangeProject();
+  const item = extractRange(p, 2, 4);
+  assert.equal(rangePasteStart(p, item, { at: 5.4 }), 6);
+  assert.equal(rangePasteStart(p, item, { at: 4.9 }), 4);
+  assert.equal(rangePasteStart(p, item, { at: 5.4, snap: false }), 5.4);
+  p.tempo.bpm = 0;
+  assert.equal(rangePasteStart(p, item, { at: 5.4, snap: false }), 5.4);
+});
+
+test('multi-track payload pastes onto the corresponding tracks at the bar start', () => {
+  const { p, a, b, c } = rangeProject();
+  const item = extractRange(p, 2, 4);
+  assert.equal(rangeFiles(item).length, 2);
+  const r = pasteRange(p, item, { at: 5.6 });
+  assert.equal(r.start, 6); assert.equal(r.created, 0); assert.equal(r.placed.length, 2);
+  assert.deepEqual(a.clips.map((x) => x.at), [0, 6]);
+  assert.deepEqual(b.clips.map((x) => x.at), [0, 6]);
+  assert.equal(c.clips.length, 0);
+  const pa = a.clips[1];
+  assert.equal(pa.file, 'fa'); assert.equal(pa.in, 2); assert.equal(pa.out, 4);
+  assert.notEqual(pa.id, a.clips[0].id);
+  assert.equal(b.vol.length, 1, 'existing track mix untouched');
+});
+
+test('payload tracks that do not exist pair by position, else become new voices with their mix', () => {
+  const { p, b } = rangeProject();
+  const item = extractRange(p, 0, 2);
+  const q = normalize(newProject({ title: 'other' }));
+  q.tempo.bpm = 120;
+  const only = addTrack(q); // key v1 matches a's key, index 1 missing
+  const res = pasteRange(q, item, { at: 4 });
+  assert.equal(res.created, 1);
+  assert.equal(only.clips.length, 1);
+  assert.equal(q.tracks.length, 2);
+  const nv = q.tracks[1];
+  assert.equal(nv.vol.length, 1); assert.equal(nv.pan, 0.4);
+  assert.equal(nv.clips[0].at, 4);
+  void b;
+});
+
+test('single-track payload goes to the target track, or a new voice on request', () => {
+  const { p, a, b, c } = rangeProject();
+  const item = extractRange(p, 2, 4, [a.key]);
+  assert.deepEqual(planRangePaste(p, item, { targetKey: c.key }), [c.key]);
+  assert.deepEqual(planRangePaste(p, item, { newVoice: true }), [null]);
+  assert.deepEqual(planRangePaste(p, item, {}), [a.key]);
+  pasteRange(p, item, { at: 8, targetKey: c.key });
+  assert.equal(c.clips.length, 1); assert.equal(c.clips[0].at, 8);
+  assert.equal(b.clips.length, 1);
+  const before = p.tracks.length;
+  const r = pasteRange(p, item, { at: 10, newVoice: true });
+  assert.equal(r.created, 1); assert.equal(p.tracks.length, before + 1);
+});
+
+test('fileMap re-points media when pasting into another project', () => {
+  const { p } = rangeProject();
+  const item = extractRange(p, 2, 4);
+  const q = normalize(newProject({ title: 'o' }));
+  q.tempo.bpm = 120;
+  addTrack(q); addTrack(q);
+  pasteRange(q, item, { at: 2, fileMap: { fa: 'm_new_a' } });
+  assert.equal(q.tracks[0].clips[0].file, 'm_new_a');
+  assert.equal(q.tracks[1].clips[0].file, 'fb');
+});
+
+test('empty or non-range payloads paste nothing', () => {
+  const { p } = rangeProject();
+  assert.equal(pasteRange(p, null, { at: 0 }), null);
+  assert.equal(pasteRange(p, { clip: {} }, { at: 0 }), null);
 });
