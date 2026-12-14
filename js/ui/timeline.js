@@ -6,11 +6,14 @@ import { snapShift, snapTargets } from '../core/snap.js';
 import { hexToRgb } from '../core/layout.js';
 import { icon } from '../icons.js';
 import { h } from './dom.js';
+import { denoiser } from '../denoiser.js';
 
 const CLIP_TOP = 16;
 const CLIP_BOTTOM = 6;
 const HANDLE = 22;
 const DB_MIN = -18, DB_MAX = 12;
+const LONG_PRESS_MS = 500; // stationary press that opens the context menu
+const SLOP = 8;            // px of movement that turns a press into a drag
 
 const rgba = (hex, a) => { const c = hexToRgb(hex || '#7FB5FF'); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
 
@@ -98,9 +101,10 @@ export class Timeline {
   draw() {
     if (!S.project) return;
     this.syncSize();
+    this.animating = false;
     this.drawLanes();
     this.drawRuler();
-    this.dirty = false;
+    this.dirty = this.animating; // keep redrawing while a denoise spinner is visible
   }
 
   syncSize() {
@@ -251,6 +255,21 @@ export class Timeline {
       c.fillStyle = rgba(tr.color, 0.25);
       for (let px = Math.max(0, x1); px < Math.min(this.w, x2); px += 8) c.fillRect(px, y + 6, 4, hh - 12);
     }
+    // denoise in progress: dim the clip, show a spinner, a percentage and a thin progress bar
+    if (tr.denoise && tr.denoise !== 'off' && denoiser.isBusy(cl.file, tr.denoise)) {
+      this.animating = true;
+      const frac = denoiser.progressOf(cl.file, tr.denoise);
+      c.globalAlpha = 0.6; c.fillStyle = k.bg; c.fillRect(x1, y, rw, hh); c.globalAlpha = 1;
+      const left = Math.max(x1, 0) + 16, a0 = (performance.now() / 500) % (Math.PI * 2);
+      if (left < this.w - 40) {
+        c.strokeStyle = k.accent; c.lineWidth = 2.5; c.lineCap = 'round';
+        c.beginPath(); c.arc(left, mid, 8, a0, a0 + 4.2); c.stroke();
+        c.fillStyle = k.text; c.textBaseline = 'middle';
+        c.font = `600 12px ${getComputedStyle(document.body).getPropertyValue('--font-ui') || 'sans-serif'}`;
+        c.fillText(`降噪中 ${Math.round(frac * 100)}%`, left + 15, mid);
+      }
+      c.fillStyle = k.accent; c.fillRect(x1, y + hh - 3, rw * clamp(frac, 0, 1), 3);
+    }
     // loop seams
     if ((cl.loops || 1) > 1) {
       c.strokeStyle = rgba(tr.color, 0.9); c.setLineDash([4, 4]); c.lineWidth = 1;
@@ -355,6 +374,11 @@ export class Timeline {
 
   onDown(e) {
     if (!S.project || S.exporting) return;
+    if (e.pointerType === 'mouse' && e.button === 2) { // right click = long press on desktop
+      const { x, y } = this.pos(e);
+      this.openMenuFor(this.hit(x, y), x, e.clientX, e.clientY);
+      return;
+    }
     this.lanesEl.setPointerCapture(e.pointerId);
     const { x, y } = this.pos(e);
     this.ptrs.set(e.pointerId, { x, y });
@@ -369,7 +393,7 @@ export class Timeline {
       case 'trimL': g.mode = 'trimL'; g.in0 = c.in; g.at0 = c.at; break;
       case 'trimR': g.mode = 'trimR'; g.out0 = c.out; g.at0 = c.at; break;
       case 'loop': g.mode = 'loop'; break;
-      case 'move': g.mode = 'move'; g.at0 = c.at; g.lane = hit.i; break;
+      case 'move': g.mode = 'move'; g.at0 = c.at; g.lane = hit.i; this.armLongPress(g); break;
       case 'vol': {
         const now = performance.now();
         if (this.lastVolTap && now - this.lastVolTap.t < 350 && this.lastVolTap.id === c.id && Math.abs(x - this.lastVolTap.x) < 24) {
@@ -381,19 +405,47 @@ export class Timeline {
         }
         this.lastVolTap = { t: now, id: c.id, x };
         g.mode = 'vol'; g.m0 = trackGainLin(hit.tr); g.m = g.m0;
+        this.armLongPress(g); // a stationary press on the volume line still opens the menu
         break;
       }
       case 'clip':
+        // an unselected clip: tap selects, a stationary long press opens the menu, a drag still pans
         g.mode = 'clipPending';
-        g.timer = setTimeout(() => {
-          if (this.g !== g || g.mode !== 'clipPending') return;
-          this.selectClip(hit.tr, c);
-          if (navigator.vibrate) navigator.vibrate(12);
-          g.mode = 'move'; g.at0 = c.at; g.lane = hit.i; g.sx = g.x; g.sy = g.y;
-          this.dirty = true;
-        }, 380);
+        this.armLongPress(g);
+        break;
+      case 'lane': case 'ghost':
+        g.mode = 'pending';
+        this.armLongPress(g);
         break;
       default: g.mode = 'pending';
+    }
+  }
+
+  armLongPress(g) { g.timer = setTimeout(() => this.longPress(g), LONG_PRESS_MS); }
+
+  /** A press that stayed put for LONG_PRESS_MS: select the target and open its context menu. */
+  longPress(g) {
+    if (this.g !== g || g.began || this.pinch) return;
+    if (!['pending', 'clipPending', 'move', 'vol'].includes(g.mode) || g.decided) return;
+    if (Math.hypot(g.x - g.sx, g.y - g.sy) >= SLOP) return;
+    g.mode = 'menu';
+    if (navigator.vibrate) navigator.vibrate(10);
+    const r = this.lanesEl.getBoundingClientRect();
+    this.openMenuFor(g.hit, g.sx, r.left + g.x, r.top + g.y);
+    this.dirty = true;
+  }
+
+  /** Select what was pressed and show the matching menu at viewport position (cx, cy). */
+  openMenuFor(hit, sx, cx, cy) {
+    if (hit.type === 'clip' || hit.type === 'move' || hit.type === 'vol') {
+      this.selectClip(hit.tr, hit.c);
+      this.app.clipMenu(cx, cy, hit.tr, hit.c);
+    } else if (hit.type === 'lane') {
+      S.sel = { track: hit.tr.key, clip: null }; emit('sel');
+      this.app.laneMenu(cx, cy, { trackKey: hit.tr.key, at: Math.max(this.r0, this.refOf(sx)) });
+    } else if (hit.type === 'ghost') {
+      S.sel = { track: null, clip: null }; emit('sel');
+      this.app.laneMenu(cx, cy, { trackKey: null, at: Math.max(this.r0, this.refOf(sx)) });
     }
   }
 
@@ -415,7 +467,7 @@ export class Timeline {
     const ensure = () => { if (!g.began) { g.began = true; beginDrag(); } };
     switch (g.mode) {
       case 'pending': case 'clipPending':
-        if (moved > 8) { clearTimeout(g.timer); g.mode = 'pan'; }
+        if (moved > SLOP) { clearTimeout(g.timer); g.mode = 'pan'; }
         break;
       case 'pan':
         S.view.t0 -= (x - px) / S.view.pps;
@@ -423,7 +475,8 @@ export class Timeline {
         this.dirty = true;
         break;
       case 'move': {
-        if (moved < 4 && !g.began) break;
+        if (moved < SLOP && !g.began) break;
+        clearTimeout(g.timer);
         ensure();
         const c = g.hit.c, len = clipLen(c);
         let at = g.at0 + dx;
@@ -445,6 +498,7 @@ export class Timeline {
         touch();
         break;
       }
+      case 'menu': return;
       case 'trimL': {
         ensure();
         const c = g.hit.c, ent = media.get(c.file);
@@ -501,7 +555,7 @@ export class Timeline {
       case 'vol': {
         if (!g.decided) {
           if (moved < 6) break;
-          g.decided = true;
+          g.decided = true; clearTimeout(g.timer);
           // a mostly horizontal drag on the volume line moves the clip instead
           if (Math.abs(x - g.sx) > 1.2 * Math.abs(y - g.sy)) {
             g.mode = 'move'; g.at0 = g.hit.c.at; g.lane = g.hit.i; this.lastVolTap = null;
@@ -529,6 +583,7 @@ export class Timeline {
     clearTimeout(g.timer);
     this.g = null;
     this.snapAt = null;
+    if (g.mode === 'menu') { this.dirty = true; return; }
     if (g.mode === 'vol' && this.volDrag) {
       const pct = Math.round((g.m / g.m0 - 1) * 100);
       this.volDrag = null;

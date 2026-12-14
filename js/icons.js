@@ -42,6 +42,7 @@ const P = {
   edit: '<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
   drop: '<rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke-dasharray="3 3"/><path d="M12 8v7M8.8 12l3.2 3.2 3.2-3.2"/>',
   logo: '<path d="M12 4.5a7.5 7.5 0 1 0 7.5 7.5"/><circle cx="17.5" cy="6.5" r="2.2" fill="currentColor"/>',
+  paste: '<rect x="5" y="4.5" width="14" height="16" rx="2.5"/><path d="M9 4.5v-1h6v1"/><path d="M9 11h6M9 15h4"/>',
   tip: '<path d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3"/><rect x="3.5" y="14" width="4" height="6.5" rx="1.8"/><rect x="16.5" y="14" width="4" height="6.5" rx="1.8"/>',
 };
 

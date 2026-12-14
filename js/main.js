@@ -12,7 +12,10 @@ import { startRecording, stopRecording, cancelRecording } from './recorder.js';
 import { addMedia } from './media.js';
 import { exportVideo } from './exporter.js';
 import { addTrack, removeTrack } from './core/schema.js';
-import { C, fmtTime, loopRange, musicEnd, mkClip, splitClip, clamp } from './core/time.js';
+import { C, fmtTime, loopRange, musicEnd, mkClip, splitClip, clamp, clipEnd } from './core/time.js';
+import { openContextMenu, closeContextMenu } from './ui/ctxmenu.js';
+import { copyClip, cutSelected, duplicateAfter, pasteClipboard, hasClipboard } from './clipboard.js';
+import { denoiser } from './denoiser.js';
 import { toast } from './toast.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +27,7 @@ const exportSignal = { cancel: false };
 
 /* ---------- app API used by UI modules ---------- */
 const app = {
-  seek, pauseOnly, resume, openTrackSheet: (k) => openTrackSheet(app, k), headAction,
+  seek, pauseOnly, resume, togglePlay, openTrackSheet: (k) => openTrackSheet(app, k), headAction, clipMenu, laneMenu,
   onProjectOpened() { engine.pause(); preview.reset(); timeline.headSig = ''; timeline.renderHeads(); timeline.resize(); timeline.fit(); refreshAll(); },
   refreshTitle, refreshLatency,
 };
@@ -104,6 +107,35 @@ function headAction(act, key) {
     else { S.armed = key; emit('sel'); clearTimeout(armTimer); armTimer = setTimeout(() => { S.armed = null; emit('sel'); }, 3000); }
   }
 }
+
+/* ---------- clip menu, copy / cut / paste ---------- */
+function clipMenu(x, y, tr, c) {
+  const here = S.playhead > c.at && S.playhead < clipEnd(c);
+  openContextMenu(x, y, [
+    { label: '複製', onClick: () => { copyClip(tr.key, c.id); emit('sel'); } },
+    { label: '剪下', onClick: () => { cutSelected(tr.key, c.id); } },
+    { label: '複製到後面', onClick: () => { duplicateAfter(tr.key, c.id); } },
+    { label: '在播放頭切開', disabled: !here, onClick: () => { S.sel = { track: tr.key, clip: c.id }; split(); } },
+    { sep: true },
+    { label: '刪除', danger: true, onClick: () => { S.sel = { track: tr.key, clip: c.id }; deleteClip(); } },
+  ]);
+}
+
+function laneMenu(x, y, { trackKey, at }) {
+  openContextMenu(x, y, [trackKey
+    ? { label: '貼上到這裡', disabled: !hasClipboard(), onClick: () => pasteClipboard({ trackKey, at }) }
+    : { label: '貼成新聲部', disabled: !hasClipboard(), onClick: () => pasteClipboard({ newVoice: true, at }) }]);
+}
+
+/** Paste at the playhead on the selected track (new voice when no track is selected). */
+function pasteAtPlayhead() {
+  if (S.rec || S.exporting) return;
+  const t = selTrack();
+  pasteClipboard(t ? { trackKey: t.key, at: S.playhead } : { newVoice: true, at: S.playhead });
+}
+function copySel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } copyClip(t.key, c.id); emit('sel'); }
+function cutSel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } cutSelected(t.key, c.id); }
+function dupSel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } duplicateAfter(t.key, c.id); }
 
 /* ---------- import ---------- */
 async function importFiles(files) {
@@ -208,7 +240,10 @@ function refreshAll() {
   $('btn-redo').disabled = !canRedo();
   $('empty-hint').hidden = S.project.tracks.length > 0;
   const sc = selClip();
-  $('clipbar').hidden = !sc;
+  const clip = hasClipboard();
+  $('clipbar').hidden = !sc && !clip;
+  for (const id of ['cb-loop-', 'cb-loops', 'cb-loop+', 'cb-del']) $(id).hidden = !sc;
+  $('cb-paste').disabled = !clip;
   if (sc) $('cb-loops').textContent = '×' + (sc.loops || 1);
   $('btn-rec').setAttribute('aria-label', S.rec ? '停止錄製' : '錄製');
   const busy = !!S.exporting;
@@ -218,7 +253,8 @@ function refreshAll() {
 
 let lastHidden = 0;
 on((type) => {
-  if (type === 'open') lastHidden = 0;
+  if (type === 'open') { lastHidden = 0; denoiser.clear(); closeContextMenu(); }
+  if ((type === 'project' || type === 'open') && S.project) denoiser.syncProject(S.project);
   if (type === 'project' && S.project) {
     const hidden = S.project.tracks.filter((t) => t.slot === null || t.slot === undefined).length;
     if (hidden > lastHidden) toast('格子已滿：多出的聲部不會出現在影片中', 4500);
@@ -289,6 +325,7 @@ function bind() {
   $('btn-undo').onclick = async () => { await undo(); };
   $('btn-redo').onclick = async () => { await redo(); };
   $('cb-del').onclick = deleteClip;
+  $('cb-paste').onclick = pasteAtPlayhead;
   $('cb-loop+').onclick = () => bumpLoops(1);
   $('cb-loop-').onclick = () => bumpLoops(-1);
   $('preview').onclick = () => { if (!S.rec) togglePlay(); };
@@ -299,6 +336,10 @@ function bind() {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { e.preventDefault(); (e.shiftKey ? redo() : undo()); return; }
     if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+    if (mod && k === 'c') { e.preventDefault(); copySel(); return; }
+    if (mod && k === 'x') { e.preventDefault(); cutSel(); return; }
+    if (mod && k === 'v') { e.preventDefault(); pasteAtPlayhead(); return; }
+    if (mod && k === 'd') { e.preventDefault(); dupSel(); return; }
     if (mod) return;
     const map = {
       ' ': togglePlay, home: toStart, r: recKindPicker, s: split, l: toggleLoop,
@@ -319,7 +360,8 @@ function bind() {
 
 /* ---------- boot ---------- */
 async function boot() {
-  window.__acaloop = { S, media, engine, edit, addTrack, mkClip };
+  window.__acaloop = { S, media, engine, edit, addTrack, mkClip, denoiser };
+  denoiser.onChange = (kind) => { if (kind === 'ready') S.dirtyAudio = true; emit('denoise'); };
   preview = new Preview($('preview'), $('pool'));
   timeline = new Timeline(app);
   window.__acaloop.timeline = timeline;

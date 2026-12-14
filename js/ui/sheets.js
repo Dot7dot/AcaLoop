@@ -8,6 +8,7 @@ import { applyLayout, setLead, THEMES, maxVoices } from '../core/layout.js';
 import { applyPercent, volMult, pctBetween, trackGainLin } from '../core/time.js';
 import { removeTrack } from '../core/schema.js';
 import { calibrateLatency } from '../latency.js';
+import { denoiser } from '../denoiser.js';
 import { toast } from '../toast.js';
 
 const fmtDate = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -92,6 +93,8 @@ export function openTrackSheet(app, key) {
     c.append(h('div', { class: 'fieldrow' },
       h('div', { style: 'flex:3' }, field('英文標籤（最多 24 字）', t.en, 24, (v) => edit(() => { if (v) t.en = v; }))),
       h('div', { style: 'flex:2' }, field('中文標籤（最多 12 字）', t.zh, 12, (v) => edit(() => { t.zh = v; })))));
+    c.append(h('h3', {}, '降噪（戶外錄音的環境噪音）'));
+    c.append(denoiseControls(app, t));
     c.append(h('h3', {}, '角色（混音預設會依角色調整）'));
     c.append(chipRow(ROLES.map((r) => ({ id: r.id, label: r.zh })), t.role, (id) => {
       edit(() => { t.role = id; applyPresetToTrack(P, t); });
@@ -115,7 +118,45 @@ export function openTrackSheet(app, key) {
       confirmButton('刪除這個聲部', () => { edit((p) => removeTrack(p, key)); api.close(); }, { cls: 'pill danger' })));
     };
     fill();
-  });
+  }, { onClose: () => { if (S.abOrig) { S.abOrig = false; S.dirtyAudio = true; } } });
+}
+
+const DENOISE_LABELS = [['off', '關'], ['light', '輕'], ['medium', '中'], ['strong', '強']];
+
+/** Segmented denoise control (關／輕／中／強), A/B switch (聽原音／聽降噪後) and live processing status. */
+function denoiseControls(app, t) {
+  const wrap = h('div', { class: 'denoise' });
+  const status = h('p', { class: 'dn-status', role: 'status' });
+  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': '降噪強度' });
+  const ab = h('div', { class: 'seg ab', role: 'radiogroup', 'aria-label': 'A/B 比較' });
+  const refresh = () => {
+    for (const b of seg.children) { const on = b.dataset.id === t.denoise; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+    const active = t.denoise !== 'off';
+    for (const b of ab.children) {
+      const on = (b.dataset.id === 'orig') === !!S.abOrig;
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); b.disabled = !active;
+    }
+    const files = [...new Set(t.clips.map((c) => c.file))];
+    if (!active) status.textContent = '關閉。「輕／中／強」會用頻譜閘門壓低穩定的背景噪音（冷氣、車流、風扇）。';
+    else if (!files.length) status.textContent = '這個聲部還沒有片段。';
+    else if (files.some((f) => denoiser.hasFailed(f, t.denoise))) status.textContent = '降噪失敗，目前使用原音。';
+    else if (files.some((f) => denoiser.isBusy(f, t.denoise))) {
+      const pct = Math.round(100 * Math.min(...files.filter((f) => denoiser.isBusy(f, t.denoise)).map((f) => denoiser.progressOf(f, t.denoise))));
+      status.textContent = `處理中… ${pct}%（處理完才會聽到降噪後的聲音）`;
+    } else if (files.every((f) => denoiser.peek(f, t.denoise))) status.textContent = S.abOrig ? '正在聽原音（只影響預覽，匯出一定使用降噪後的聲音）。' : '已套用降噪。預覽與匯出都會使用降噪後的聲音。';
+    else status.textContent = '準備中…';
+  };
+  for (const [id, label] of DENOISE_LABELS) {
+    seg.append(h('button', { class: 'seg-b', 'data-id': id, role: 'radio', onClick: () => { if (t.denoise === id) return; edit(() => { t.denoise = id; }); denoiser.syncProject(S.project); S.dirtyAudio = true; refresh(); } }, label));
+  }
+  for (const [id, label] of [['orig', '聽原音'], ['proc', '聽降噪後']]) {
+    ab.append(h('button', { class: 'seg-b', 'data-id': id, role: 'radio', onClick: () => { S.abOrig = id === 'orig'; S.dirtyAudio = true; refresh(); } }, label));
+  }
+  wrap.append(seg, status, ab,
+    h('div', { class: 'row-actions' }, h('button', { class: 'pill', html: icon('play') + ' 播放／暫停試聽', onClick: () => app.togglePlay() })));
+  const off = on((type) => { if (!wrap.isConnected) { off(); return; } if (type === 'denoise') refresh(); });
+  refresh();
+  return wrap;
 }
 
 /* ---------- arrangement ---------- */
@@ -248,9 +289,11 @@ export function openHelpSheet() {
       h('li', { html: '<b>用百分比調平衡</b>：選取片段，上下拖片段裡的細線調音量（顯示 +30%／−20%），連點細線回到 100%。M 靜音、耳機鍵獨奏。建議順序：先低音，再讓主唱最清楚，最後把和聲收進去。' }),
       h('li', { html: '<b>先出草稿，再匯出成品</b>：閃電鍵做低畫質草稿；綠色圓鍵匯出 1080×1920 成品（即時錄製，匯出時請保持螢幕開啟、不要切換 App）。完成後可分享或存到相簿。' })));
     c.append(h('h3', {}, '手勢'));
-    c.append(h('p', {}, '點空白處選聲部並移動播放頭 · 一指拖曳空白處平移 · 兩指捏合縮放 · 在刻度尺上拖曳可拖動播放頭 · 長按片段可直接移動 · 連點／長按聲部名稱編輯。'));
+    c.append(h('p', {}, '點空白處選聲部並移動播放頭 · 一指拖曳空白處平移 · 兩指捏合縮放 · 在刻度尺上拖曳可拖動播放頭 · 選取片段後拖曳可移動 · 長按片段開啟選單（複製、剪下、複製到後面、切開、刪除）· 長按空白處貼上 · 連點／長按聲部名稱編輯。'));
+    c.append(h('h3', {}, '戶外錄音與降噪'));
+    c.append(h('p', {}, '戶外請戴耳機、倒數時保持不動不出聲（App 會用倒數的環境聲學習噪音）、麥克風加防風罩；降噪對穩定的噪音（冷氣、車流、風扇）效果最好，聲部設定裡可選 關／輕／中／強。'));
     c.append(h('h3', {}, '鍵盤（外接鍵盤時）'));
-    c.append(h('p', { html: '<span class="kbd">Space</span> 播放 · <span class="kbd">Home</span> 回開頭 · <span class="kbd">R</span> 錄製 · <span class="kbd">S</span> 切開 · <span class="kbd">Del</span> 刪片段 · <span class="kbd">L</span> 循環 · <span class="kbd">M</span> 靜音 · <span class="kbd">+</span><span class="kbd">−</span> 縮放 · <span class="kbd">Ctrl+Z</span>/<span class="kbd">Ctrl+Y</span> 復原／重做' }));
+    c.append(h('p', { html: '<span class="kbd">Space</span> 播放 · <span class="kbd">Home</span> 回開頭 · <span class="kbd">R</span> 錄製 · <span class="kbd">S</span> 切開 · <span class="kbd">Del</span> 刪片段 · <span class="kbd">L</span> 循環 · <span class="kbd">M</span> 靜音 · <span class="kbd">+</span><span class="kbd">−</span> 縮放 · <span class="kbd">Ctrl+Z</span>/<span class="kbd">Ctrl+Y</span> 復原／重做 · <span class="kbd">Ctrl+C</span>/<span class="kbd">X</span>/<span class="kbd">V</span> 複製／剪下／貼上 · <span class="kbd">Ctrl+D</span> 複製到後面' }));
     c.append(h('p', { style: 'margin-top:12px' }, 'AcaLoop works entirely on your device. Nothing is uploaded.'));
   });
 }
