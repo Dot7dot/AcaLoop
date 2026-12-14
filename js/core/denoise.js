@@ -122,10 +122,13 @@ export function estimateProfile(chs, sr, { quietFrac = 0.1, minFrames = 24, segm
   if (segments) cand = cand.filter((f) => segments.some(([a, b]) => f * HOP >= a && f * HOP + N <= b));
   if (!cand.length) return null;
   const order = cand.sort((a, b) => en[a] - en[b]);
-  // skip digital silence unless that is all there is
+  // Frames of exact digital silence (e.g. a zero-padded lead-in) say nothing about the noise: skip them,
+  // unless they make up the whole quiet share, which means the real noise floor is digital zero.
+  const want0 = Math.min(order.length, Math.max(minFrames, Math.ceil(quietFrac * order.length)));
   let first = 0;
-  while (first < order.length - 1 && en[order[first]] < 1e-12) first++;
-  const want = Math.min(order.length - first, Math.max(minFrames, Math.ceil(quietFrac * order.length)));
+  while (first < order.length && en[order[first]] < 1e-12) first++;
+  if (first >= want0) first = 0;
+  const want = Math.min(order.length - first, want0);
   const pick = order.slice(first, first + want);
   const re = new Float64Array(N), im = new Float64Array(N), d = new Float64Array(BINS), tmp = new Float64Array(BINS);
   const s1 = new Float64Array(BINS), s2 = new Float64Array(BINS);

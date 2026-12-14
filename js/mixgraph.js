@@ -7,7 +7,7 @@ const EQ_TYPES = { peaking: 'peaking', lowshelf: 'lowshelf', highshelf: 'highshe
 /**
  * @param {BaseAudioContext} ctx
  * @param {AudioNode} dest
- * @param {object} o {project, media, startRef, startCtx, endRef, solo, mode:'preview'|'export', bufferFor}
+ * @param {object} o {project, media, startRef, startCtx, endRef, solo, mode:'preview'|'export', bufferFor(file, track)}
  * @returns {{sources:AudioScheduledSourceNode[], master:GainNode, dispose():void}}
  */
 export function buildMix(ctx, dest, o) {
@@ -97,7 +97,7 @@ export function buildMix(ctx, dest, o) {
 
     for (const c of clips) {
       const ent = media.get(c.file);
-      const buf = o.bufferFor ? o.bufferFor(c.file) : ent && ent.buffer;
+      const buf = o.bufferFor ? o.bufferFor(c.file, tr) : ent && ent.buffer;
       if (!buf) continue;
       const loops = Math.max(1, c.loops || 1);
       const s = span(c);

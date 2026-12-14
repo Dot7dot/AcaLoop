@@ -5,13 +5,20 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
-    const rq = indexedDB.open(NAME, 1);
+    const rq = indexedDB.open(NAME, 2);
     rq.onupgradeneeded = () => {
       const d = rq.result;
-      d.createObjectStore('projects', { keyPath: 'id' });
-      const m = d.createObjectStore('media', { keyPath: 'id' });
-      m.createIndex('project', 'project');
-      d.createObjectStore('settings', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('media')) {
+        const m = d.createObjectStore('media', { keyPath: 'id' });
+        m.createIndex('project', 'project');
+      }
+      if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'k' });
+      // v2: cached denoised audio (Int16 per channel), keyed by media id + strength
+      if (!d.objectStoreNames.contains('denoised')) {
+        const n = d.createObjectStore('denoised', { keyPath: 'id' });
+        n.createIndex('media', 'media');
+      }
     };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
@@ -48,7 +55,17 @@ export const db = {
   },
   async putMedia(rec) { await tx('media', 'readwrite', (s) => s.put(rec)); },
   async getMedia(id) { const d = await open(); return req(d.transaction('media').objectStore('media').get(id)); },
-  async deleteMedia(id) { await tx('media', 'readwrite', (s) => s.delete(id)); },
+  async deleteMedia(id) {
+    await tx('media', 'readwrite', (s) => s.delete(id));
+    await this.deleteDenoisedFor(id);
+  },
+  async putDenoised(rec) { await tx('denoised', 'readwrite', (s) => s.put(rec)); },
+  async getDenoised(id) { const d = await open(); return req(d.transaction('denoised').objectStore('denoised').get(id)); },
+  async deleteDenoisedFor(mediaId) {
+    const d = await open();
+    const keys = await req(d.transaction('denoised').objectStore('denoised').index('media').getAllKeys(mediaId));
+    for (const k of keys) await tx('denoised', 'readwrite', (s) => s.delete(k));
+  },
   async mediaIds(projectId) {
     const d = await open();
     return req(d.transaction('media').objectStore('media').index('project').getAllKeys(projectId));

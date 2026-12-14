@@ -3,6 +3,10 @@ import { getCtx, resumeCtx } from './audio.js';
 import { buildMix } from './mixgraph.js';
 import { S, media } from './state.js';
 import { beatGrid } from './core/time.js';
+import { denoiser } from './denoiser.js';
+
+// preview uses the denoised audio of a track unless the A/B switch asks for the original
+const bufferFor = (file, tr) => denoiser.previewBuffer(file, tr.denoise, S.abOrig);
 
 const LOOKAHEAD = 0.15;
 const START_DELAY = 0.06;
@@ -38,7 +42,7 @@ export const engine = {
   build() {
     const c = getCtx();
     this.mix = buildMix(c, c.destination, {
-      project: S.project, media, startRef: this.ref0, startCtx: this.t0, solo: S.solo, mode: 'preview',
+      project: S.project, media, startRef: this.ref0, startCtx: this.t0, solo: S.solo, mode: 'preview', bufferFor,
     });
   },
 
@@ -51,7 +55,7 @@ export const engine = {
     this.ref0 = ref;
     this.t0 = c.currentTime + 0.03;
     this.lastBeat = ref - 1e-4;
-    this.mix = buildMix(c, c.destination, { project: S.project, media, startRef: ref, startCtx: this.t0, solo: S.solo, mode: 'preview' });
+    this.mix = buildMix(c, c.destination, { project: S.project, media, startRef: ref, startCtx: this.t0, solo: S.solo, mode: 'preview', bufferFor });
     S.dirtyAudio = false;
   },
 

@@ -6,9 +6,41 @@ import { addMedia } from './media.js';
 import { addTrack } from './core/schema.js';
 import { mkClip } from './core/time.js';
 import { pickMime } from './core/mime.js';
+import { profileFromCountIn } from './core/denoise.js';
 import { toast } from './toast.js';
 
 let session = null;
+
+/**
+ * Tap the microphone stream during the count-in (the singer is silent) to learn the ambient noise.
+ * Uses a ScriptProcessor (works on every iOS/Android browser; the data only feeds a short statistic).
+ * Returns {finish(clickTimesAbs): profile|null} or null when the tap cannot be created.
+ */
+function startNoiseTap(ctx, stream) {
+  try {
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    const chunks = [];
+    const t0 = ctx.currentTime;
+    proc.onaudioprocess = (e) => { chunks.push(Float32Array.from(e.inputBuffer.getChannelData(0))); };
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    const dispose = () => { proc.onaudioprocess = null; try { src.disconnect(); proc.disconnect(); mute.disconnect(); } catch { /* ignore */ } };
+    return {
+      dispose,
+      finish(clickTimesAbs) {
+        dispose();
+        const n = chunks.reduce((a, c) => a + c.length, 0);
+        if (!n) return null;
+        const all = new Float32Array(n);
+        let o = 0;
+        for (const c of chunks) { all.set(c, o); o += c.length; }
+        try { return profileFromCountIn(all, ctx.sampleRate, clickTimesAbs.map((t) => t - t0), { latency: (S.latency || 0) / 1000 }); } catch { return null; }
+      },
+    };
+  } catch { return null; }
+}
 
 export const isRecording = () => !!S.rec;
 
@@ -73,13 +105,18 @@ export async function startRecording(kind, preview) {
   const n = bpm > 0 ? Math.max(1, S.project.tempo.beats || 4) : 3;
   const dt = bpm > 0 ? 60 / bpm : 1;
   const t0 = ctx.currentTime + 0.05;
+  const tap = startNoiseTap(ctx, stream);
+  const disposeTap = () => { if (tap) tap.dispose(); };
+  const clickTimes = [];
+  if (bpm > 0) for (let i = 0; i < n; i++) clickTimes.push(t0 + i * dt);
   if (bpm > 0) for (let i = 0; i < n; i++) click(ctx, t0 + i * dt, i === 0);
   for (let i = 0; i < n && !sess.cancel; i++) {
     S.rec.digit = n - i; preview.live.digit = n - i;
     while (!sess.cancel && ctx.currentTime < t0 + (i + 1) * dt) await sleep(15);
   }
-  if (sess.cancel) { cleanup(); S.rec = null; emit('rec'); return; }
+  if (sess.cancel) { disposeTap(); cleanup(); S.rec = null; emit('rec'); return; }
   preview.live.digit = 0; S.rec.digit = 0;
+  sess.noise = tap ? tap.finish(clickTimes) : null; // ambient noise profile for the denoiser (may be null)
 
   // MediaRecorder
   const mime = pickMime(kind, (m) => MediaRecorder.isTypeSupported(m), navigator.userAgent);
@@ -122,13 +159,13 @@ export async function stopRecording(preview, getTarget) {
   sess.cleanup();
   try {
     if (!blob.size) throw new Error('empty');
-    const entry = await addMedia(S.project.id, blob, { kind: 'take', durHint: lengthSec });
+    const entry = await addMedia(S.project.id, blob, { kind: 'take', durHint: lengthSec, noise: sess.noise });
     const dur = entry.dur || lengthSec;
     const at = rec.at - (S.latency || 0) / 1000;
     let key = null;
     edit((p) => {
       let tr = rec.track ? p.tracks.find((t) => t.key === rec.track) : null;
-      if (!tr) tr = addTrack(p);
+      if (!tr) { tr = addTrack(p); tr.denoise = 'medium'; } // new recorded voices start with medium denoise
       tr.clips.push(mkClip(entry.id, 0, dur, at));
       key = tr.key;
       S.sel = { track: key, clip: tr.clips[tr.clips.length - 1].id };

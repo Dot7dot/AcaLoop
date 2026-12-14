@@ -4,6 +4,7 @@ import { getCtx } from './audio.js';
 import { computePeaks, voicedNormGain, envP95 } from './core/analysis.js';
 import { newId } from './core/time.js';
 import { extForMime } from './core/mime.js';
+import { isProfile, packProfile } from './core/denoise.js';
 
 export const media = new Map(); // file id -> entry
 
@@ -64,15 +65,17 @@ async function build(rec) {
   const entry = {
     id: rec.id, blob: rec.blob, url, mime: rec.mime || rec.blob.type, dur, w: info.w, h: info.h,
     hasVideo, hasAudio: !!buffer, buffer, peaks: null, norm: 1, p95: 0.1, name: rec.name || '',
+    kind: rec.kind || 'import', noise: isProfile(rec.noise) ? rec.noise : null,
   };
   analyse(entry);
   return entry;
 }
 
 /** Store a new blob (recording or import) and register it. */
-export async function addMedia(projectId, blob, { kind = 'import', name = '', durHint = 0 } = {}) {
+export async function addMedia(projectId, blob, { kind = 'import', name = '', durHint = 0, noise = null } = {}) {
   const id = newId('m_') + Date.now().toString(36);
   const rec = { id, project: projectId, kind, blob, mime: blob.type, dur: durHint, name, created: Date.now() };
+  if (isProfile(noise)) rec.noise = packProfile(noise); // ambient noise profile captured during the count-in
   const entry = await build(rec);
   if (!entry.hasAudio && !entry.hasVideo) {
     URL.revokeObjectURL(entry.url);

@@ -3,6 +3,7 @@ import { getCtx, resumeCtx } from './audio.js';
 import { buildMix } from './mixgraph.js';
 import { drawFrame, VideoPool } from './stage.js';
 import { media } from './media.js';
+import { denoiser } from './denoiser.js';
 import { noiseGate } from './core/analysis.js';
 import { normalizeLoudness } from './core/lufs.js';
 import { totalDuration } from './core/time.js';
@@ -23,26 +24,36 @@ export async function renderMix(project, onStep = () => {}) {
   const len = Math.ceil(total * sr);
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const off = new OAC(2, len, sr);
-  // denoised copies of every used buffer
+  // per (file, denoise strength): spectral denoise (cached), then the gentle gate on a private copy
   const cache = new Map();
-  const files = new Set();
-  for (const t of project.tracks) for (const c of t.clips) files.add(c.file);
+  const pairs = new Map();
+  for (const t of project.tracks) for (const c of t.clips) pairs.set(`${c.file}|${t.denoise || 'off'}`, { file: c.file, strength: t.denoise || 'off' });
   let i = 0;
-  for (const f of files) {
-    const ent = media.get(f);
+  for (const [key, { file, strength }] of pairs) {
+    const ent = media.get(file);
     if (!ent || !ent.buffer) continue;
-    onStep('降噪處理 ' + (++i) + '/' + files.size);
-    const nb = off.createBuffer(ent.buffer.numberOfChannels, ent.buffer.length, ent.buffer.sampleRate);
+    const tag = '降噪處理 ' + (++i) + '/' + pairs.size;
+    onStep(tag);
+    let src = ent.buffer, spectral = false;
+    if (strength !== 'off') {
+      try {
+        const b = await denoiser.ensure(file, strength, (f) => onStep(tag + ' ' + Math.round(f * 100) + '%'));
+        if (b) { src = b; spectral = true; }
+      } catch { /* fall back to the original audio plus the gate */ }
+    }
+    const nb = off.createBuffer(src.numberOfChannels, src.length, src.sampleRate);
+    // the spectral denoiser already removed most noise: use a gentler gate (~6 dB instead of ~12 dB)
+    const gate = (project.mix.denoise ?? -30) - (spectral ? 5 : 0);
     for (let c = 0; c < nb.numberOfChannels; c++) {
-      const d = Float32Array.from(ent.buffer.getChannelData(c));
-      noiseGate(d, nb.sampleRate, project.mix.denoise ?? -30);
+      const d = Float32Array.from(src.getChannelData(c));
+      noiseGate(d, nb.sampleRate, gate);
       nb.copyToChannel(d, c);
     }
-    cache.set(f, nb);
+    cache.set(key, nb);
     await sleep(0);
   }
   onStep('混音中');
-  buildMix(off, off.destination, { project, media, startRef: r0, startCtx: 0, mode: 'export', bufferFor: (f) => cache.get(f) });
+  buildMix(off, off.destination, { project, media, startRef: r0, startCtx: 0, mode: 'export', bufferFor: (f, tr) => cache.get(`${f}|${tr.denoise || 'off'}`) });
   const rendered = await off.startRendering();
   onStep('響度正規化');
   await sleep(0);

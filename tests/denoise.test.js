@@ -194,3 +194,17 @@ test('schema: denoise defaults to off for migrated projects and new tracks', () 
   assert.deepEqual(p.tracks.map((t) => t.denoise), ['off', 'strong', 'off']);
   assert.equal(addTrack(normalize(newProject())).denoise, 'off');
 });
+
+test('profile: a short zero-padded lead-in is skipped, but a mostly-silent file keeps the silent floor', () => {
+  const { gauss } = rng(17);
+  const len = SR * 5, lead = Math.round(SR * 0.1);
+  const x = Float32Array.from({ length: len }, (_, i) => (i < lead ? 0 : 0.02 * gauss() + 0.3 * Math.sin((2 * Math.PI * 330 * i) / SR)));
+  const noisy = Float32Array.from({ length: len }, () => 0.02 * gauss());
+  const ref = estimateProfile([noisy], SR, { quietFrac: 1 });
+  const a = estimateProfile([x.map((v, i) => (i >= SR * 4 ? v - 0.3 * Math.sin((2 * Math.PI * 330 * i) / SR) : v))], SR, { quietFrac: 0.1 });
+  const k = Math.round((4000 * N) / SR);
+  assert.ok(Math.abs(a.mean[k] - ref.mean[k]) < 2, 'lead-in skipped, noise frames used');
+  const half = Float32Array.from({ length: len }, (_, i) => (i < len / 2 ? 0 : 0.02 * gauss()));
+  const b = estimateProfile([half], SR, { quietFrac: 0.1 });
+  assert.ok(b.mean[k] < -100, 'silent floor kept: ' + b.mean[k]);
+});

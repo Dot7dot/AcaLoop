@@ -20,6 +20,7 @@ export const S = {
   dirtyAudio: false,
   drag: false,
   armed: null,      // track key armed for deletion
+  abOrig: false,    // A/B: preview the original audio instead of the denoised one (never affects export)
 };
 
 const history = createHistory(100);
