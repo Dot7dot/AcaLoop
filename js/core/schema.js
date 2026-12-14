@@ -4,6 +4,7 @@ import { PRESETS, applyPresetToTrack } from './mix.js';
 import { C, mkClip, newId } from './time.js';
 
 export const SCHEMA_V = 2;
+export const DENOISE_IDS = ['off', 'light', 'medium', 'strong'];
 
 export function newProject({ title = '', artist = '', layout = 'grid_lead', id } = {}) {
   const p = {
@@ -60,6 +61,7 @@ export function normalize(p, durOf = () => 0) {
     t.gain_db = t.gain_db || 0;
     t.pan = t.pan || 0;
     t.mute = !!t.mute;
+    if (!DENOISE_IDS.includes(t.denoise)) t.denoise = 'off'; // schema v2 -> existing projects stay untouched
     if (t.enter === undefined) t.enter = null;
     if (t.hp === undefined) applyPresetToTrack(p, t);
   }
@@ -73,7 +75,7 @@ export function addTrack(p) {
   while (keys.has('v' + n)) n++;
   const t = {
     key: 'v' + n, en: 'VOICE ' + (p.tracks.length + 1), zh: '', color: null, slot: null, role: '',
-    enter: null, clips: [], gain_db: 0, vol: [], vol_history: [], pan: 0, mute: false,
+    enter: null, clips: [], gain_db: 0, vol: [], vol_history: [], pan: 0, mute: false, denoise: 'off',
   };
   p.tracks.push(t);
   assignSlots(p);
