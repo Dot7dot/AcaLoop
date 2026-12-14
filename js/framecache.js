@@ -6,7 +6,7 @@
 import { db } from './db.js';
 import {
   FRAME_VERSION, FRAME_FPS, JPEG_Q, CHUNK, MAX_SIDE, frameCount, frameIndex, slotsFor, fitSize, chunkOf, chunkKey,
-  makeMeta, isValidMeta, bitmapCost, Lru, metaKey,
+  makeMeta, isValidMeta, bitmapCost, Lru, metaKey, whenReadyTimeoutMs, GenMap,
 } from './core/framecache.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,6 +29,7 @@ class FrameStore {
     this.onChange = null;           // state / progress changed
     this.onBitmap = null;           // a bitmap finished decoding
     this.shouldPause = null;        // () => true while capture should yield (e.g. while recording)
+    this.gens = new GenMap();       // per-take generation: a stale capture never writes
     this.root = null;
     this._lastNote = 0;
   }
@@ -50,12 +51,17 @@ class FrameStore {
   }
   totalBytes() { let b = 0; for (const s of this.st.values()) if (s.state === 'ready') b += s.bytes || 0; return b; }
 
-  changed() { if (this.onChange) this.onChange(); }
+  changed() {
+    // a throwing listener must never stall the capture queue
+    try { if (this.onChange) this.onChange(); } catch (e) { console.warn('[framecache] onChange failed', e); }
+  }
 
   /** Register a media entry for caching (idempotent). Existing valid caches are picked up from IndexedDB. */
   request(entry) {
-    if (!entry || !entry.hasVideo || this.st.has(entry.id)) return;
-    const s = { state: 'checking', progress: 0, entry, n: 0, fps: FRAME_FPS, w: 0, h: 0, bytes: 0, abort: false };
+    if (!entry || !entry.hasVideo) return;
+    const old = this.st.get(entry.id);
+    if (old) return;
+    const s = { state: 'checking', gen: this.gens.next(entry.id), progress: 0, entry, n: 0, fps: FRAME_FPS, w: 0, h: 0, bytes: 0, abort: false };
     this.st.set(entry.id, s);
     if (!this.supported()) { s.state = 'failed'; s.error = 'unsupported'; return; }
     this.changed();
@@ -69,12 +75,17 @@ class FrameStore {
   }
 
   /** Re-run a failed cache (e.g. user retry). */
-  retry(id) {
+  retry(id, force = false) {
     const s = this.st.get(id);
-    if (!s || s.state !== 'failed') return;
+    if (!s || (s.state !== 'failed' && !force)) return;
+    if (s.state !== 'failed') { s.abort = true; s.purge = true; this.queue = this.queue.filter((x) => x !== id); }
+    this.gens.invalidate(id);
     this.st.delete(id);
     this.request(s.entry);
   }
+
+  /** Retry every failed cache (project (re)opened). */
+  retryFailed() { for (const [id, s] of [...this.st]) if (s.state === 'failed' && s.error !== 'unsupported') this.retry(id); }
 
   async kick() {
     if (this.running) return;
@@ -120,7 +131,8 @@ class FrameStore {
     const g = cv.getContext('2d', { alpha: false });
     const results = new Array(n).fill(null);
     let next = 0, flushed = 0, enc = 0, bytes = 0, last = null, chain = Promise.resolve(), werr = null;
-    const check = () => { if (s.abort) throw new Error('aborted'); if (werr) throw werr; };
+    const stale = () => s.abort || !this.gens.valid(id, s.gen);
+    const check = () => { if (stale()) throw new Error('aborted'); if (werr) throw werr; };
 
     const grab = () => {
       g.drawImage(el, 0, 0, w, h);
@@ -138,8 +150,9 @@ class FrameStore {
         const slice = results.slice(k * CHUNK, Math.min(n, (k + 1) * CHUNK));
         results.fill(null, k * CHUNK, Math.min(n, (k + 1) * CHUNK));
         chain = chain.then(async () => {
-          if (s.abort || werr) return;
+          if (stale() || werr) return;
           const blobs = await Promise.all(slice);
+          if (stale()) return; // aborted (project switch / delete / retry) while encoding: write nothing
           for (const b of blobs) bytes += b.size;
           await db.putFramesChunk({ id: chunkKey(id, FRAME_VERSION, k), media: id, blobs });
         }).catch((e) => { werr = e; });
@@ -160,10 +173,11 @@ class FrameStore {
       await chain;
       check();
       s.bytes = bytes;
+      check();
       await db.putFramesChunk(makeMeta(id, { n, w, h, fps: FRAME_FPS, dur: entry.dur, bytes }));
     } catch (e) {
       try { await chain; } catch { /* ignore */ }
-      if (!s.abort || s.purge) await db.deleteFramesFor(id).catch(() => {});
+      if ((!s.abort && this.gens.valid(id, s.gen)) || s.purge) await db.deleteFramesFor(id).catch(() => {});
       throw e;
     } finally {
       el.pause(); el.removeAttribute('src'); el.load(); el.remove();
@@ -325,16 +339,30 @@ class FrameStore {
     return bm ? { bm, exact } : null;
   }
 
-  /** Wait until every listed media id is ready or failed. onProgress(doneCount, total). */
-  async whenReady(entries, onProgress = () => {}, signal = { cancel: false }) {
+  /**
+   * Wait until every listed take is ready or failed. onProgress(doneCount, total).
+   * Resolves with Map id -> 'ready' | 'failed' | 'timeout' (timeout: not finished within an overall limit scaled by duration).
+   */
+  async whenReady(entries, onProgress = () => {}, signal = { cancel: false }, { timeoutMs } = {}) {
     for (const e of entries) this.request(e);
     const ids = entries.map((e) => e.id);
+    const limit = timeoutMs != null ? timeoutMs : whenReadyTimeoutMs(entries.map((e) => e.dur));
+    const t0 = performance.now();
     for (;;) {
       let done = 0;
-      for (const id of ids) { const s = this.st.get(id); if (!s || s.state === 'ready' || s.state === 'failed') done++; }
+      const out = new Map();
+      for (const id of ids) {
+        const s = this.st.get(id);
+        const st = !s ? 'ready' : s.state === 'ready' ? 'ready' : s.state === 'failed' ? 'failed' : null;
+        if (st) { done++; out.set(id, st); }
+      }
       onProgress(done, ids.length);
-      if (done >= ids.length) return;
+      if (done >= ids.length) return out;
       if (signal.cancel) throw new Error('cancel');
+      if (performance.now() - t0 > limit) {
+        for (const id of ids) if (!out.has(id)) out.set(id, 'timeout');
+        return out;
+      }
       await sleep(120);
     }
   }
@@ -344,6 +372,7 @@ class FrameStore {
   /** Forget one take (media deleted): aborts a running capture, frees memory, removes stored frames. */
   drop(id, { purge = true } = {}) {
     const s = this.st.get(id);
+    this.gens.invalidate(id);
     if (s) { s.abort = true; s.purge = purge; this.st.delete(id); }
     this.queue = this.queue.filter((x) => x !== id);
     const pre = id + '#';

@@ -248,7 +248,7 @@ async function runExport(draft) {
   try {
     const res = await exportVideo(S.project, {
       draft, signal: exportSignal,
-      onProgress: (p, m) => { S.exporting.progress = p; S.exporting.msg = m; $('export-msg').textContent = (draft ? '草稿 · ' : '成品 · ') + m + '\n請保持螢幕開啟'; setRing(p); },
+      onProgress: (p, m) => { S.exporting.progress = p; S.exporting.msg = m; $('export-msg').textContent = (draft ? '草稿 · ' : '成品 · ') + m + '\n匯出中請保持螢幕開啟，不要切換 App'; setRing(p); },
     });
     const id = 'r_' + Date.now().toString(36);
     await db.putMedia({ id, project: S.project.id, kind: 'render', blob: res.blob, mime: res.mime, dur: res.dur, name: res.name, created: Date.now() });
@@ -260,11 +260,12 @@ async function runExport(draft) {
     openExportDone(app, { ...rec, blob: res.blob, loudness: res.loudness });
   } catch (e) {
     if (e && e.message === 'cancel') { toast('已取消匯出'); setRing(0); }
-    else { console.warn('export failed', e); window.__acaloop.lastExportError = String(e && e.message || e); setRing(1, 'err'); toast('匯出失敗：' + (e && e.message === 'nomr' ? '此瀏覽器不支援錄製' : '請再試一次'), 5000, 'err'); }
+    else { console.warn('export failed', e); window.__acaloop.lastExportError = String(e && e.message || e); setRing(1, 'err'); toast(e && e.userMsg ? e.userMsg : '匯出失敗：' + (e && e.message === 'nomr' ? '此瀏覽器不支援錄製' : '請再試一次'), 5000, 'err'); }
   } finally {
     S.exporting = null;
     $('export-overlay').hidden = true;
     document.body.classList.remove('exporting');
+    emit('transport'); // re-enable the export buttons
     settle();
   }
 }
