@@ -25,7 +25,7 @@
   --fs-xs: 11px; --fs-sm: 13px; --fs-md: 16px; --fs-lg: 24px;
   --font-num: "Montserrat", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   --font-ui: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --track-h: 76px; --head-w: 128px; --ruler-h: 36px;
+  --track-h: 76px; --head-w: 128px; --ruler-h: 46px;
   --hit: 44px;
   --clip-fill-a: .26;
 }
