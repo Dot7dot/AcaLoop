@@ -18,6 +18,7 @@ import { openContextMenu, closeContextMenu, contextMenuOpen } from './ui/ctxmenu
 import { copyClip, cutSelected, duplicateAfter, pasteClipboard, hasClipboard, copyRange, cutRange } from './clipboard.js';
 import { denoiser } from './denoiser.js';
 import { toast } from './toast.js';
+import { frames } from './framecache.js';
 
 const $ = (id) => document.getElementById(id);
 installIcons();
@@ -254,7 +255,7 @@ async function runExport(draft) {
     const rec = { id, name: res.name, size: res.blob.size, draft, at: Date.now(), mime: res.mime, dur: res.dur };
     mutateQuiet((p) => { p.renders = [...(p.renders || []), rec]; });
     window.__acaloop.lastBlob = res.blob;
-    window.__acaloop.lastExport = { name: res.name, size: res.blob.size, mime: res.mime, draft, seconds: (performance.now() - t0) / 1000, lufs: res.loudness && res.loudness.after };
+    window.__acaloop.lastExport = { name: res.name, size: res.blob.size, mime: res.mime, draft, seconds: (performance.now() - t0) / 1000, frameStats: res.frameStats, lufs: res.loudness && res.loudness.after };
     setRing(1, 'done');
     openExportDone(app, { ...rec, blob: res.blob, loudness: res.loudness });
   } catch (e) {
@@ -428,6 +429,16 @@ async function boot() {
   window.__acaloop = { S, media, engine, edit, addTrack, mkClip, denoiser };
   denoiser.onChange = (kind) => { if (kind === 'ready') S.dirtyAudio = true; emit('denoise'); };
   preview = new Preview($('preview'), $('pool'));
+  window.__acaloop.frames = frames;
+  frames.shouldPause = () => !!S.rec && S.rec.phase === 'rec'; // never compete with a running recording
+  let notedBusy = false;
+  const onFrames = frames.onChange;
+  frames.onChange = () => {
+    onFrames && onFrames();
+    const sm = frames.summary();
+    if (sm.working > 0 && !notedBusy) { notedBusy = true; toast('處理影像中…（背景進行，完成前預覽可能較不順）', 3200); }
+    if (sm.working === 0) notedBusy = false;
+  };
   timeline = new Timeline(app);
   window.__acaloop.timeline = timeline;
   window.__acaloop.preview = preview;
