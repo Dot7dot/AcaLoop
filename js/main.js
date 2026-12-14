@@ -13,8 +13,9 @@ import { addMedia } from './media.js';
 import { exportVideo } from './exporter.js';
 import { addTrack, removeTrack } from './core/schema.js';
 import { C, fmtTime, loopRange, musicEnd, mkClip, splitClip, clamp, clipEnd } from './core/time.js';
-import { openContextMenu, closeContextMenu } from './ui/ctxmenu.js';
-import { copyClip, cutSelected, duplicateAfter, pasteClipboard, hasClipboard } from './clipboard.js';
+import { barSpan, hasBars, rangeLabel, removeRange, splitAtTimes } from './core/bars.js';
+import { openContextMenu, closeContextMenu, contextMenuOpen } from './ui/ctxmenu.js';
+import { copyClip, cutSelected, duplicateAfter, pasteClipboard, hasClipboard, copyRange, cutRange } from './clipboard.js';
 import { denoiser } from './denoiser.js';
 import { toast } from './toast.js';
 
@@ -27,7 +28,7 @@ const exportSignal = { cancel: false };
 
 /* ---------- app API used by UI modules ---------- */
 const app = {
-  seek, pauseOnly, resume, togglePlay, openTrackSheet: (k) => openTrackSheet(app, k), headAction, clipMenu, laneMenu,
+  seek, pauseOnly, resume, togglePlay, openTrackSheet: (k) => openTrackSheet(app, k), headAction, clipMenu, laneMenu, rangeMenu, setRange, clearRange,
   onProjectOpened() { engine.pause(); preview.reset(); timeline.headSig = ''; timeline.renderHeads(); timeline.resize(); timeline.fit(); refreshAll(); },
   refreshTitle, refreshLatency,
 };
@@ -60,7 +61,7 @@ async function togglePlay() {
 
 function toStart() { if (S.rec) return; seek(r0()); if (!S.playing) { timeline.followPlayhead(); } S.view.t0 = Math.min(S.view.t0, -0.5); }
 
-function toggleLoop() { S.loop = !S.loop; emit('transport'); }
+function toggleLoop() { S.loop = !S.loop; if (!S.loop) S.loopRange = null; emit('transport'); }
 
 /* ---------- editing actions ---------- */
 function split() {
@@ -136,6 +137,58 @@ function pasteAtPlayhead() {
 function copySel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } copyClip(t.key, c.id); emit('sel'); }
 function cutSel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } cutSelected(t.key, c.id); }
 function dupSel() { const t = selTrack(), c = selClip(); if (!t || !c) { toast('先選取一個片段'); return; } duplicateAfter(t.key, c.id); }
+
+/* ---------- bar range ---------- */
+/** Select bars n0..n1 (0-based, inclusive). Needs a BPM. */
+function setRange(n0, n1) {
+  if (!S.project || !hasBars(S.project.tempo)) return;
+  S.range = barSpan(S.project.tempo, n0, n1);
+  emit('range');
+}
+function clearRange() { if (!S.range) return; S.range = null; emit('range'); }
+/** Keep the range in step with the tempo (BPM edits, undo) and drop it when the BPM goes away. */
+function syncRange() {
+  if (!S.range) return;
+  if (!hasBars(S.project.tempo)) S.range = null;
+  else S.range = barSpan(S.project.tempo, S.range.n0, S.range.n1);
+}
+/** Range operations act on the selected track, or on every track when none is selected. */
+const rangeKeys = () => (S.sel.track ? [S.sel.track] : null);
+function rangeDo(act) {
+  const r = S.range;
+  if (!r || S.rec || S.exporting) return;
+  const keys = rangeKeys();
+  if (act === 'copy') { copyRange(r.a, r.b, keys); emit('sel'); }
+  else if (act === 'cut') cutRange(r.a, r.b, keys);
+  else if (act === 'delete') {
+    let n = 0;
+    edit((p) => { n = removeRange(p, r.a, r.b, keys); });
+    toast(n ? '已刪除此段' : '這一段沒有片段');
+  } else if (act === 'split') {
+    let n = 0;
+    edit((p) => { n = splitAtTimes(p, [r.a, r.b], keys); });
+    toast(n ? `已在小節線切開（${n} 處）` : '小節線上沒有可切開的片段');
+  } else if (act === 'loop') {
+    S.loopRange = [r.a, r.b]; S.loop = true;
+    seek(r.a);
+    emit('transport');
+    if (!S.playing) togglePlay();
+  } else if (act === 'paste') pasteAtPlayhead();
+}
+
+function rangeMenu(x, y, { trackKey, at }) {
+  const r = S.range;
+  if (!r) return;
+  openContextMenu(x, y, [
+    { label: '複製此段', onClick: () => rangeDo('copy') },
+    { label: '剪下此段', onClick: () => rangeDo('cut') },
+    { label: '刪除此段', danger: true, onClick: () => rangeDo('delete') },
+    { label: '在小節線切開', onClick: () => rangeDo('split') },
+    { label: '循環播放此段', onClick: () => rangeDo('loop') },
+    { sep: true },
+    { label: '貼上到這裡', disabled: !hasClipboard(), onClick: () => pasteClipboard(trackKey ? { trackKey, at } : { newVoice: true, at }) },
+  ]);
+}
 
 /* ---------- import ---------- */
 async function importFiles(files) {
@@ -244,6 +297,14 @@ function refreshAll() {
   $('clipbar').hidden = !sc && !clip;
   for (const id of ['cb-loop-', 'cb-loops', 'cb-loop+', 'cb-del']) $(id).hidden = !sc;
   $('cb-paste').disabled = !clip;
+  const rg = S.range;
+  $('rangebar').hidden = !rg;
+  document.body.classList.toggle('has-range', !!rg);
+  if (rg) {
+    const st = selTrack();
+    $('rb-label').textContent = `${rangeLabel(rg.n0, rg.n1)} · ${rg.a.toFixed(1)}–${rg.b.toFixed(1)} 秒 · ${st ? st.en : '全部聲部'}`;
+    $('rb-paste').disabled = !clip;
+  }
   if (sc) $('cb-loops').textContent = '×' + (sc.loops || 1);
   $('btn-rec').setAttribute('aria-label', S.rec ? '停止錄製' : '錄製');
   const busy = !!S.exporting;
@@ -260,7 +321,8 @@ on((type) => {
     if (hidden > lastHidden) toast('格子已滿：多出的聲部不會出現在影片中', 4500);
     lastHidden = hidden;
   }
-  if (type === 'project' || type === 'sel' || type === 'open' || type === 'rec' || type === 'transport') refreshAll();
+  if (type === 'project' && S.project) syncRange();
+  if (type === 'project' || type === 'sel' || type === 'open' || type === 'rec' || type === 'transport' || type === 'range') refreshAll();
   if (type === 'project') settle();
   if (type === 'sel') settle();
 });
@@ -277,7 +339,7 @@ function tick() {
     if (S.dirtyAudio && !S.drag) { engine.reschedule(); S.dirtyAudio = false; }
     if (!S.rec) {
       if (S.loop) {
-        const [a, b] = loopRange(S.project, selClip());
+        const [a, b] = S.loopRange || loopRange(S.project, selClip());
         if (S.playhead >= b && !loopGuard) { loopGuard = true; engine.play(a).then(() => { loopGuard = false; }); }
       } else if (S.playhead >= musicEnd(S.project) + C.endCard) {
         engine.pause(); S.playhead = musicEnd(S.project) + C.endCard; refreshAll();
@@ -326,6 +388,8 @@ function bind() {
   $('btn-redo').onclick = async () => { await redo(); };
   $('cb-del').onclick = deleteClip;
   $('cb-paste').onclick = pasteAtPlayhead;
+  for (const [id, act] of [['rb-copy', 'copy'], ['rb-cut', 'cut'], ['rb-del', 'delete'], ['rb-split', 'split'], ['rb-loop', 'loop'], ['rb-paste', 'paste']]) $(id).onclick = () => rangeDo(act);
+  $('rb-close').onclick = clearRange;
   $('cb-loop+').onclick = () => bumpLoops(1);
   $('cb-loop-').onclick = () => bumpLoops(-1);
   $('preview').onclick = () => { if (!S.rec) togglePlay(); };
@@ -341,6 +405,7 @@ function bind() {
     if (mod && k === 'v') { e.preventDefault(); pasteAtPlayhead(); return; }
     if (mod && k === 'd') { e.preventDefault(); dupSel(); return; }
     if (mod) return;
+    if (k === 'escape') { if (S.range && !contextMenuOpen()) clearRange(); return; }
     const map = {
       ' ': togglePlay, home: toStart, r: recKindPicker, s: split, l: toggleLoop,
       delete: deleteClip, backspace: deleteClip,

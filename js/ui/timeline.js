@@ -2,6 +2,7 @@
 import { S, edit, beginDrag, touch, endDrag, on, emit, track, selClip } from '../state.js';
 import { media } from '../media.js';
 import { C, r4, clamp, clipEnd, clipLen, span, trackEnter, trackGainLin, volMult, applyPercent, pctBetween, fmtPct, beatGrid, musicEnd } from '../core/time.js';
+import { hasBars, barLines, barIndexAt, gridLevel, gridTargets } from '../core/bars.js';
 import { snapShift, snapTargets } from '../core/snap.js';
 import { hexToRgb } from '../core/layout.js';
 import { icon } from '../icons.js';
@@ -14,6 +15,9 @@ const HANDLE = 22;
 const DB_MIN = -18, DB_MAX = 12;
 const LONG_PRESS_MS = 500; // stationary press that opens the context menu
 const SLOP = 8;            // px of movement that turns a press into a drag
+const AXIS_LOCK = 10;      // px of one-finger movement after which the gesture locks to one axis
+const PINCH_MIN = 24;      // px of finger-distance change before a two-finger gesture may zoom
+const BAR_BAND = 30;       // top part of the ruler (px) that shows bar numbers and selects bars
 
 const rgba = (hex, a) => { const c = hexToRgb(hex || '#7FB5FF'); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
 
@@ -30,6 +34,9 @@ export class Timeline {
     this.ptrs = new Map();
     this.g = null;
     this.pinch = null;
+    this.rect = null;
+    this.lockTouch = false;
+    this.zoomReq = null; this.zoomRaf = 0;
     this.snapAt = null;
     this.volDrag = null;
     this.lastVolTap = null;
@@ -122,21 +129,54 @@ export class Timeline {
     let step = 600;
     for (const s of steps) if (s * pps >= 60) { step = s; break; }
     const t0 = S.view.t0, t1 = t0 + w / pps;
-    c.font = `600 10px ${getComputedStyle(document.body).getPropertyValue('--font-num') || 'sans-serif'}`;
-    c.textBaseline = 'top'; c.fillStyle = k.dim; c.strokeStyle = k.lineStrong; c.lineWidth = 1;
-    const P = S.project;
-    if (P.tempo.bpm > 0) {
-      for (const b of beatGrid(P.tempo, this.refOf(0), this.refOf(w), 3000)) {
-        const x = Math.round(this.xOf(b.t)) + 0.5;
-        c.strokeStyle = b.bar ? k.dim : k.lineStrong;
-        c.beginPath(); c.moveTo(x, hh * (b.bar ? 0.6 : 0.8)); c.lineTo(x, hh); c.stroke();
+    const P = S.project, bars = hasBars(P.tempo);
+    this.barLabels = []; // bar numbers drawn this frame (read by the e2e tests)
+    const num = getComputedStyle(document.body).getPropertyValue('--font-num') || 'sans-serif';
+    c.textBaseline = 'top'; c.strokeStyle = k.lineStrong; c.lineWidth = 1;
+    if (bars) {
+      const lv = gridLevel(P.tempo, pps);
+      const r = S.range;
+      if (r) { // selected bar range
+        const x1 = this.xOf(r.a), x2 = this.xOf(r.b);
+        c.fillStyle = rgba(k.accent, 0.2); c.fillRect(x1, 0, x2 - x1, BAR_BAND);
+        c.fillStyle = k.accent; c.fillRect(x1, BAR_BAND - 2, x2 - x1, 2);
       }
-    }
-    c.strokeStyle = k.lineStrong;
-    for (let t = Math.max(0, Math.ceil(t0 / step) * step); t <= t1; t += step) {
-      const x = Math.round((t - t0) * pps) + 0.5;
-      c.beginPath(); c.moveTo(x, hh * 0.55); c.lineTo(x, hh); c.stroke();
-      c.fillText(step < 1 ? t.toFixed(1) : String(Math.round(t)), x + 3, 4);
+      if (lv.showBeats) {
+        c.strokeStyle = k.lineStrong;
+        for (const b of beatGrid(P.tempo, this.refOf(0), this.refOf(w), 3000)) {
+          if (b.bar) continue;
+          const x = Math.round(this.xOf(b.t)) + 0.5;
+          c.beginPath(); c.moveTo(x, BAR_BAND - 7); c.lineTo(x, BAR_BAND); c.stroke();
+        }
+      }
+      c.font = `700 11px ${num}`;
+      for (const b of barLines(P.tempo, this.refOf(0), this.refOf(w), 3000)) {
+        const x = Math.round(this.xOf(b.t)) + 0.5;
+        c.strokeStyle = k.dim; c.globalAlpha = 0.55;
+        c.beginPath(); c.moveTo(x, 0); c.lineTo(x, BAR_BAND); c.stroke();
+        c.globalAlpha = 1;
+        if (b.n % lv.labelEvery === 0) {
+          const inR = r && b.n >= r.n0 && b.n <= r.n1;
+          c.fillStyle = inR ? k.text : k.dim;
+          c.fillText(String(b.number), x + 4, 6);
+          this.barLabels.push(b.number);
+        }
+      }
+      // time ticks live in the lower band: seconds, smaller and lighter
+      c.font = `600 9px ${num}`; c.fillStyle = k.off; c.strokeStyle = k.lineStrong;
+      for (let t = Math.max(0, Math.ceil(t0 / step) * step); t <= t1; t += step) {
+        const x = Math.round((t - t0) * pps) + 0.5;
+        c.beginPath(); c.moveTo(x, BAR_BAND + 2); c.lineTo(x, hh); c.stroke();
+        c.fillText((step < 1 ? t.toFixed(1) : String(Math.round(t))) + 's', x + 3, BAR_BAND + 3);
+      }
+      c.strokeStyle = k.line; c.beginPath(); c.moveTo(0, BAR_BAND + 0.5); c.lineTo(w, BAR_BAND + 0.5); c.stroke();
+    } else {
+      c.font = `600 10px ${num}`; c.fillStyle = k.dim;
+      for (let t = Math.max(0, Math.ceil(t0 / step) * step); t <= t1; t += step) {
+        const x = Math.round((t - t0) * pps) + 0.5;
+        c.beginPath(); c.moveTo(x, hh * 0.55); c.lineTo(x, hh); c.stroke();
+        c.fillText(step < 1 ? t.toFixed(1) : String(Math.round(t)), x + 3, 4);
+      }
     }
     // playhead marker
     const px = this.xOf(S.playhead);
@@ -166,11 +206,29 @@ export class Timeline {
       c.fillRect(0, y, w, lh);
       c.fillStyle = k.line; c.fillRect(0, y + lh - 1, w, 1);
     }
-    if (P.tempo.bpm > 0) {
-      for (const b of beatGrid(P.tempo, this.refOf(0), this.refOf(w), 3000)) {
+    if (hasBars(P.tempo)) {
+      const lv = gridLevel(P.tempo, S.view.pps);
+      const from = this.refOf(0), to = this.refOf(w), gh = n * lh;
+      // subtle alternating bar shading (every second bar)
+      c.fillStyle = rgba(k.dim, 0.06);
+      const d = 60 / P.tempo.bpm * (P.tempo.beatsPerBar || P.tempo.beats || 4);
+      for (const b of barLines(P.tempo, from - d, to, 3000)) {
+        if (b.n % 2 !== 1) continue;
+        const x1 = this.xOf(b.t), x2 = this.xOf(b.t + d);
+        c.fillRect(x1, 0, x2 - x1, gh);
+      }
+      if (lv.showBeats) {
+        c.strokeStyle = k.line;
+        for (const b of beatGrid(P.tempo, from, to, 3000)) {
+          if (b.bar) continue;
+          const x = Math.round(this.xOf(b.t)) + 0.5;
+          c.beginPath(); c.moveTo(x, 0); c.lineTo(x, gh); c.stroke();
+        }
+      }
+      c.strokeStyle = rgba(k.dim, 0.4);
+      for (const b of barLines(P.tempo, from, to, 3000)) {
         const x = Math.round(this.xOf(b.t)) + 0.5;
-        c.strokeStyle = b.bar ? k.lineStrong : k.line;
-        c.beginPath(); c.moveTo(x, 0); c.lineTo(x, n * lh); c.stroke();
+        c.beginPath(); c.moveTo(x, 0); c.lineTo(x, gh); c.stroke();
       }
     }
     // ghost lane: "new voice"
@@ -211,6 +269,13 @@ export class Timeline {
         c.beginPath(); c.roundRect ? c.roundRect(x1, y, Math.max(4, x2 - x1), lh - CLIP_TOP - CLIP_BOTTOM, 8) : c.rect(x1, y, x2 - x1, lh - CLIP_TOP - CLIP_BOTTOM);
         c.fill(); c.stroke();
       }
+    }
+    // selected bar range
+    if (S.range && hasBars(P.tempo)) {
+      const x1 = this.xOf(S.range.a), x2 = this.xOf(S.range.b);
+      c.fillStyle = rgba(k.accent, 0.12); c.fillRect(x1, 0, x2 - x1, n * lh);
+      c.fillStyle = rgba(k.accent, 0.7);
+      c.fillRect(Math.round(x1), 0, 1.5, n * lh); c.fillRect(Math.round(x2) - 1, 0, 1.5, n * lh);
     }
     // snap guide
     if (this.snapAt !== null) {
@@ -353,11 +418,18 @@ export class Timeline {
     return { type: 'lane', tr, i };
   }
 
-  /* ---------- gestures: lanes ---------- */
+  /* ---------- gestures: lanes ----------
+   * Axis lock: the lanes canvas uses touch-action: pan-y, so the browser scrolls the track list natively for
+   * vertical swipes (it then sends pointercancel and we never see them). Horizontal one-finger drags pan time;
+   * a two-finger gesture zooms only when the finger distance clearly dominates the centroid movement.
+   * Pointer coordinates use a rect measured once per press, so move handlers never force layout. */
   pos(e, el = this.lanesEl) {
     const r = el.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
+
+  /** Position relative to the rect cached at pointerdown (no layout read). */
+  posC(e) { return { x: e.clientX - this.rect.left, y: e.clientY - this.rect.top }; }
 
   bindLanes() {
     const cv = this.lanesEl;
@@ -365,11 +437,17 @@ export class Timeline {
     cv.addEventListener('pointermove', (e) => this.onMove(e));
     cv.addEventListener('pointerup', (e) => this.onUp(e, false));
     cv.addEventListener('pointercancel', (e) => this.onUp(e, true));
-    cv.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) this.zoom(Math.exp(-e.deltaY * 0.002), this.pos(e).x);
-      else { S.view.t0 += (e.deltaX || e.deltaY) / S.view.pps; this.dirty = true; }
-    }, { passive: false });
+    // touches that start on an edit target (selected clip, handles, volume line, entry diamond) must not scroll
+    // the list: preventDefault on touchstart is the per-touch equivalent of touch-action: none
+    cv.addEventListener('touchstart', (e) => { if (this.lockTouch && e.cancelable) e.preventDefault(); }, { passive: false });
+    this.tmLock = (e) => { if (this.pinch && this.pinch.mode === 'zoom' && e.cancelable) e.preventDefault(); };
+    const wheel = (e) => {
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * 0.002), e.offsetX); } // trackpad pinch = ctrl+wheel
+      else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); S.view.t0 += (e.deltaX || e.deltaY) / S.view.pps; this.dirty = true; }
+      // plain vertical wheel is left to the browser: it scrolls the track list
+    };
+    cv.addEventListener('wheel', wheel, { passive: false });
+    this.rulerEl.addEventListener('wheel', wheel, { passive: false });
   }
 
   onDown(e) {
@@ -380,12 +458,14 @@ export class Timeline {
       return;
     }
     this.lanesEl.setPointerCapture(e.pointerId);
-    const { x, y } = this.pos(e);
+    this.rect = this.lanesEl.getBoundingClientRect(); // the only layout read of the gesture
+    this.lockTouch = false;
+    const { x, y } = this.posC(e);
     this.ptrs.set(e.pointerId, { x, y });
     if (this.ptrs.size === 2) { this.beginPinch(); return; }
     if (this.ptrs.size > 2) return;
     const hit = this.hit(x, y);
-    const g = { id: e.pointerId, hit, sx: x, sy: y, x, y, t: performance.now(), mode: 'pending', began: false, scrollTop: this.scroll.scrollTop };
+    const g = { id: e.pointerId, hit, sx: x, sy: y, x, y, t: performance.now(), mode: 'pending', began: false, touch: e.pointerType !== 'mouse' };
     this.g = g;
     const c = hit.c;
     switch (hit.type) {
@@ -409,7 +489,7 @@ export class Timeline {
         break;
       }
       case 'clip':
-        // an unselected clip: tap selects, a stationary long press opens the menu, a drag still pans
+        // an unselected clip: tap selects, a stationary long press opens the menu, a drag pans / scrolls
         g.mode = 'clipPending';
         this.armLongPress(g);
         break;
@@ -419,6 +499,7 @@ export class Timeline {
         break;
       default: g.mode = 'pending';
     }
+    this.lockTouch = ['enter', 'trimL', 'trimR', 'loop', 'move', 'vol'].includes(g.mode);
   }
 
   armLongPress(g) { g.timer = setTimeout(() => this.longPress(g), LONG_PRESS_MS); }
@@ -430,22 +511,28 @@ export class Timeline {
     if (Math.hypot(g.x - g.sx, g.y - g.sy) >= SLOP) return;
     g.mode = 'menu';
     if (navigator.vibrate) navigator.vibrate(10);
-    const r = this.lanesEl.getBoundingClientRect();
-    this.openMenuFor(g.hit, g.sx, r.left + g.x, r.top + g.y);
+    this.openMenuFor(g.hit, g.sx, this.rect.left + g.x, this.rect.top + g.y);
     this.dirty = true;
   }
 
   /** Select what was pressed and show the matching menu at viewport position (cx, cy). */
   openMenuFor(hit, sx, cx, cy) {
+    const at = Math.max(this.r0, this.refOf(sx));
+    const R = S.range;
+    // inside a selected bar range the range menu wins (selection is left alone: it picks the tracks acted on)
+    if (R && hasBars(S.project.tempo) && at >= R.a && at < R.b && ['clip', 'move', 'vol', 'lane', 'ghost'].includes(hit.type)) {
+      this.app.rangeMenu(cx, cy, { trackKey: hit.tr ? hit.tr.key : null, at });
+      return;
+    }
     if (hit.type === 'clip' || hit.type === 'move' || hit.type === 'vol') {
       this.selectClip(hit.tr, hit.c);
       this.app.clipMenu(cx, cy, hit.tr, hit.c);
     } else if (hit.type === 'lane') {
       S.sel = { track: hit.tr.key, clip: null }; emit('sel');
-      this.app.laneMenu(cx, cy, { trackKey: hit.tr.key, at: Math.max(this.r0, this.refOf(sx)) });
+      this.app.laneMenu(cx, cy, { trackKey: hit.tr.key, at });
     } else if (hit.type === 'ghost') {
       S.sel = { track: null, clip: null }; emit('sel');
-      this.app.laneMenu(cx, cy, { trackKey: null, at: Math.max(this.r0, this.refOf(sx)) });
+      this.app.laneMenu(cx, cy, { trackKey: null, at });
     }
   }
 
@@ -454,7 +541,7 @@ export class Timeline {
   onMove(e) {
     const p = this.ptrs.get(e.pointerId);
     if (!p) return;
-    const { x, y } = this.pos(e);
+    const { x, y } = this.posC(e);
     const px = p.x, py = p.y;
     p.x = x; p.y = y;
     if (this.pinch) { this.updatePinch(); return; }
@@ -467,13 +554,21 @@ export class Timeline {
     const ensure = () => { if (!g.began) { g.began = true; beginDrag(); } };
     switch (g.mode) {
       case 'pending': case 'clipPending':
-        if (moved > SLOP) { clearTimeout(g.timer); g.mode = 'pan'; }
-        break;
+        if (moved > AXIS_LOCK) {
+          clearTimeout(g.timer);
+          // lock the axis once: mostly horizontal pans time, mostly vertical is a list scroll (never both)
+          g.mode = Math.abs(x - g.sx) >= Math.abs(y - g.sy) ? 'pan' : 'vscroll';
+          if (g.mode === 'pan') { S.view.t0 -= (x - g.sx) / S.view.pps; this.dirty = true; }
+        }
+        return;
+      case 'vscroll':
+        // touch: the browser scrolls natively (we usually get pointercancel); a mouse drag is emulated
+        if (!g.touch) this.scroll.scrollTop -= (y - py);
+        return;
       case 'pan':
         S.view.t0 -= (x - px) / S.view.pps;
-        this.scroll.scrollTop -= (y - py);
         this.dirty = true;
-        break;
+        return;
       case 'move': {
         if (moved < SLOP && !g.began) break;
         clearTimeout(g.timer);
@@ -482,7 +577,7 @@ export class Timeline {
         let at = g.at0 + dx;
         this.snapAt = null;
         if (S.snap) {
-          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: beatGrid(P.tempo, at - 5, at + len + 5, 400) });
+          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: gridTargets(P.tempo, at - 5, at + len + 5, S.view.pps) });
           const res = snapShift([at, at + len], targets, 10 / S.view.pps);
           if (res) { at += res.d; this.snapAt = res.at; }
         }
@@ -506,7 +601,7 @@ export class Timeline {
         d = clamp(d, -g.in0, (g.hit.c.out - g.in0) - C.minClip);
         this.snapAt = null;
         if (S.snap) {
-          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: beatGrid(P.tempo, g.at0 + d - 5, g.at0 + d + 5, 400) });
+          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: gridTargets(P.tempo, g.at0 + d - 5, g.at0 + d + 5, S.view.pps) });
           const res = snapShift([g.at0 + d], targets, 10 / S.view.pps);
           if (res) { d += res.d; this.snapAt = res.at; d = clamp(d, -g.in0, (c.out - g.in0) - C.minClip); }
         }
@@ -523,7 +618,7 @@ export class Timeline {
         let edge = g.at0 + (g.out0 - c.in) * loops + dx;
         this.snapAt = null;
         if (S.snap) {
-          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: beatGrid(P.tempo, edge - 5, edge + 5, 400) });
+          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: c.id, beats: gridTargets(P.tempo, edge - 5, edge + 5, S.view.pps) });
           const res = snapShift([edge], targets, 10 / S.view.pps);
           if (res) { edge += res.d; this.snapAt = res.at; }
         }
@@ -544,7 +639,7 @@ export class Timeline {
         let v = g.e0 + dx;
         this.snapAt = null;
         if (S.snap) {
-          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: null, beats: beatGrid(P.tempo, v - 5, v + 5, 400) });
+          const targets = snapTargets({ playhead: S.playhead, r0: this.r0, tracks: P.tracks, skipClipId: null, beats: gridTargets(P.tempo, v - 5, v + 5, S.view.pps) });
           const res = snapShift([v], targets, 10 / S.view.pps);
           if (res) { v += res.d; this.snapAt = res.at; }
         }
@@ -577,7 +672,7 @@ export class Timeline {
 
   onUp(e, cancelled) {
     const had = this.ptrs.delete(e.pointerId);
-    if (this.pinch) { if (this.ptrs.size < 2) { this.pinch = null; this.g = null; } return; }
+    if (this.pinch) { if (this.ptrs.size < 2) this.endPinch(); return; }
     const g = this.g;
     if (!had || !g || g.id !== e.pointerId) return;
     clearTimeout(g.timer);
@@ -594,7 +689,7 @@ export class Timeline {
     if (g.began) { endDrag(); this.dirty = true; return; }
     if (cancelled) return;
     const moved = Math.hypot(g.x - g.sx, g.y - g.sy);
-    if (moved > 8 || g.mode === 'pan') return;
+    if (moved > 8 || g.mode === 'pan' || g.mode === 'vscroll') return;
     // taps
     const hit = g.hit;
     if (hit.type === 'clip' || hit.type === 'move') { this.selectClip(hit.tr, hit.c); return; }
@@ -613,39 +708,109 @@ export class Timeline {
   beginPinch() {
     if (this.g) { clearTimeout(this.g.timer); if (this.g.began) endDrag(); this.g = null; }
     this.volDrag = null;
+    this.lockTouch = false;
     const [a, b] = [...this.ptrs.values()];
-    this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, pps0: S.view.pps, ref: this.refOf((a.x + b.x) / 2) };
+    this.pinch = { mode: 'undecided', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx0: (a.x + b.x) / 2, cy0: (a.y + b.y) / 2, lcx: (a.x + b.x) / 2, lcy: (a.y + b.y) / 2, pps0: S.view.pps, ref: 0 };
+    this.lanesEl.addEventListener('touchmove', this.tmLock, { passive: false });
   }
 
+  endPinch() {
+    this.pinch = null; this.g = null;
+    this.lanesEl.removeEventListener('touchmove', this.tmLock);
+  }
+
+  /**
+   * Two fingers: zoom only when the change in finger distance is both > PINCH_MIN px and larger than the
+   * centroid translation. Otherwise it is a two-finger drag: vertical movement is left to native scrolling
+   * (never zooms), horizontal movement pans time.
+   */
   updatePinch() {
+    const pc = this.pinch;
     const [a, b] = [...this.ptrs.values()];
     if (!b) return;
     const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-    const cx = (a.x + b.x) / 2;
-    S.view.pps = clamp(this.pinch.pps0 * d / this.pinch.d0, 4, 800);
-    S.view.t0 = this.pinch.ref - this.r0 - cx / S.view.pps;
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    if (pc.mode === 'undecided') {
+      const dd = Math.abs(d - pc.d0), dc = Math.hypot(cx - pc.cx0, cy - pc.cy0);
+      if (dd > PINCH_MIN && dd > dc) {
+        // rebase so the zoom starts smoothly from the current spread
+        pc.mode = 'zoom'; pc.d0 = d; pc.pps0 = S.view.pps; pc.ref = this.refOf(cx);
+      } else if (dc > PINCH_MIN && dc >= dd) pc.mode = 'drag';
+      if (pc.mode === 'drag') { this.twoFingerPan(cx, cy); return; }
+      pc.lcx = cx; pc.lcy = cy;
+      return;
+    }
+    if (pc.mode === 'zoom') {
+      this.queueZoom(pc.pps0 * d / pc.d0, pc.ref, cx);
+      pc.lcx = cx; pc.lcy = cy;
+    } else this.twoFingerPan(cx, cy);
+  }
+
+  /** Two-finger drag: horizontal part pans time, vertical part scrolls the list (when the browser has not already). */
+  twoFingerPan(cx, cy) {
+    const pc = this.pinch;
+    S.view.t0 -= (cx - pc.lcx) / S.view.pps;
+    if (cy !== pc.lcy) this.scroll.scrollTop -= cy - pc.lcy;
+    pc.lcx = cx; pc.lcy = cy;
     this.dirty = true;
   }
 
-  /* ---------- ruler scrub ---------- */
+  /** Apply the latest zoom once per animation frame and redraw immediately (no extra frame of latency). */
+  queueZoom(pps, ref, cx) {
+    this.zoomReq = { pps, ref, cx };
+    if (this.zoomRaf) return;
+    this.zoomRaf = requestAnimationFrame(() => {
+      this.zoomRaf = 0;
+      const z = this.zoomReq; this.zoomReq = null;
+      if (!z || !S.project) return;
+      S.view.pps = clamp(z.pps, 4, 800);
+      S.view.t0 = z.ref - this.r0 - z.cx / S.view.pps;
+      this.draw();
+    });
+  }
+
+  /* ---------- ruler: scrub + bar range ---------- */
   bindRuler() {
     const cv = this.rulerEl;
-    let resume = false, active = false;
+    let resume = false, mode = null, rect = null, down = null;
+    const xy = (e) => ({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    const barAt = (x) => barIndexAt(S.project.tempo, this.refOf(x));
     cv.addEventListener('pointerdown', (e) => {
       if (!S.project || S.exporting) return;
       cv.setPointerCapture(e.pointerId);
-      active = true;
+      rect = cv.getBoundingClientRect();
+      const { x, y } = xy(e);
+      if (hasBars(S.project.tempo) && y < BAR_BAND) {
+        // top band: bar numbers. Tap selects / extends, dragging sweeps a range
+        mode = 'bar'; down = { n: barAt(x), x, y, swept: false };
+        return;
+      }
+      mode = 'scrub';
       resume = S.playing && !S.rec;
       if (resume) this.app.pauseOnly();
-      this.app.seek(Math.max(this.r0, this.refOf(this.pos(e, cv).x)), true);
+      this.app.seek(Math.max(this.r0, this.refOf(x)), true);
     });
     cv.addEventListener('pointermove', (e) => {
-      if (!active) return;
-      this.app.seek(Math.max(this.r0, this.refOf(this.pos(e, cv).x)), true);
+      if (!mode) return;
+      const { x, y } = xy(e);
+      if (mode === 'scrub') { this.app.seek(Math.max(this.r0, this.refOf(x)), true); return; }
+      if (!down.swept && Math.hypot(x - down.x, y - down.y) < SLOP) return;
+      down.swept = true;
+      if (down.n >= 0) this.app.setRange(down.n, Math.max(0, barAt(x)));
     });
-    const end = () => { if (!active) return; active = false; if (resume) this.app.resume(); };
-    cv.addEventListener('pointerup', end);
-    cv.addEventListener('pointercancel', end);
+    const end = (e, cancelled) => {
+      if (!mode) return;
+      const m = mode; mode = null;
+      if (m === 'scrub') { if (resume) this.app.resume(); return; }
+      if (cancelled || down.swept) return;
+      const n = down.n, r = S.range;
+      if (n < 0) this.app.clearRange();
+      else if (!r) this.app.setRange(n, n);
+      else if (n >= r.n0 && n <= r.n1) { if (r.n0 === r.n1) this.app.clearRange(); else this.app.setRange(n, n); }
+      else this.app.setRange(Math.min(r.n0, n), Math.max(r.n1, n));
+    };
+    cv.addEventListener('pointerup', (e) => end(e, false));
+    cv.addEventListener('pointercancel', (e) => end(e, true));
   }
 
   /* ---------- track heads ---------- */

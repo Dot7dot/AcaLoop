@@ -19,7 +19,7 @@ export function newProject({ title = '', artist = '', layout = 'grid_lead', id }
     layout: { ...LAYOUTS[layout] },
     timing: { r0: 0, anim: C.anim, audio_lead: C.audioLead, end_card: C.endCard, music_end: null },
     mix: { preset: 'acapella', ...resolvePreset('acapella').mix },
-    tempo: { bpm: 0, beats: 4, anchor: 0 },
+    tempo: { bpm: 0, beats: 4, beatsPerBar: 4, anchor: 0 },
     texts: {
       counter_label: 'VOICES 聲部',
       opening_time: [0.2, 0.5, 1.3, 1.7],
@@ -45,7 +45,11 @@ export function normalize(p, durOf = () => 0) {
   p.mix = { ...d.mix, ...(p.mix || {}) };
   // the stored mix always mirrors its preset (older saves may hold stale or partial values)
   { const r = resolvePreset(p.mix.preset); p.mix = { ...p.mix, ...r.mix, preset: r.id }; }
-  p.tempo = { ...d.tempo, ...(p.tempo || {}) };
+  const old = p.tempo || {};
+  p.tempo = { ...d.tempo, ...old };
+  // beatsPerBar was introduced after `beats`: older projects only have `beats`; keep the two in step
+  p.tempo.beatsPerBar = Math.max(1, Math.round(old.beatsPerBar || old.beats || 4));
+  p.tempo.beats = p.tempo.beatsPerBar;
   p.texts = { ...d.texts, ...(p.texts || {}) };
   p.renders = p.renders || [];
   p.title = p.title || '';

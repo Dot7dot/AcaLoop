@@ -9,6 +9,8 @@ export const S = {
   sel: { track: null, clip: null },
   solo: new Set(),
   loop: false,
+  loopRange: null,  // explicit [a, b] loop (from a bar range); null = clip / whole song
+  range: null,      // selected bar range {n0, n1, a, b} (view state, not saved, not undoable)
   snap: true,
   metro: false,
   latency: 0,
@@ -101,6 +103,7 @@ export async function openProject(id) {
   history.clear();
   S.sel = { track: null, clip: null };
   S.solo = new Set();
+  S.range = null; S.loopRange = null;
   S.playhead = p.timing.r0 || 0;
   S.view = { pps: S.view.pps || 60, t0: -0.5 };
   S.playing = false;

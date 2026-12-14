@@ -97,7 +97,8 @@ body.recording #preview-frame { animation: frame-breathe 1.6s ease-in-out infini
 #tl-body { display: flex; min-height: calc(100% - var(--ruler-h)); position: relative; }
 #heads { width: var(--head-w); flex: none; background: var(--panel); }
 #lanes-wrap { flex: 1; min-width: 0; position: relative; }
-#lanes { display: block; touch-action: none; }
+/* pan-y: the browser scrolls the track list natively (fast, no JS in the way); horizontal drags and pinch reach our pointer handlers */
+#lanes { display: block; touch-action: pan-y; }
 
 .head { position: relative; height: var(--track-h); padding: 4px 4px 2px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; justify-content: space-between; background: var(--panel); }
 .head::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 4px; border-radius: 0 3px 3px 0; background: var(--c); opacity: .55; }
@@ -213,3 +214,12 @@ input.field { width: 100%; height: var(--hit); padding: 0 var(--s3); border: 0; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* bar-range toolbar (shown while a bar range is selected) */
+#rangebar { position: absolute; left: var(--s2); right: var(--s2); bottom: var(--s2); z-index: 7; padding: 4px; border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--sh-float); }
+#rb-label { padding: 2px 10px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rangebar .rb-row { display: flex; gap: 3px; }
+#rangebar .key { flex: 1 1 0; min-width: var(--hit); padding: 0 2px; font-size: var(--fs-sm); font-weight: 600; }
+#rangebar .key.flat { flex: 0 0 var(--hit); }
+#rangebar .key.danger { color: var(--rec); }
+body.has-range #clipbar { display: none; }

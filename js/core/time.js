@@ -145,7 +145,7 @@ export function beatGrid(tempo, from, to, max = 3000) {
   const out = [];
   if (!tempo || !(tempo.bpm > 0)) return out;
   const dt = 60 / tempo.bpm;
-  const beats = Math.max(1, tempo.beats || 4);
+  const beats = Math.max(1, tempo.beatsPerBar || tempo.beats || 4);
   const anchor = tempo.anchor || 0;
   let i = Math.ceil((from - anchor) / dt - 1e-9);
   for (let n = 0; n < max; n++, i++) {

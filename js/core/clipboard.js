@@ -3,6 +3,7 @@
 import { r4, newId, clipLen, clipEnd, beatGrid } from './time.js';
 import { snapShift, snapTargets } from './snap.js';
 import { addTrack } from './schema.js';
+import { hasBars, nearestBar, extractRange, removeRange } from './bars.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -103,4 +104,72 @@ export function cutClip(project, trackKey, clipId) {
   const i = tr ? tr.clips.findIndex((c) => c.id === clipId) : -1;
   if (i < 0) return null;
   return tr.clips.splice(i, 1)[0];
+}
+
+/* ---------- bar-range (multi-clip) payloads ---------- */
+
+export { extractRange, removeRange };
+
+/** Media file ids referenced by a multi-clip payload. */
+export const rangeFiles = (item) => [...new Set(item.tracks.flatMap((t) => t.clips.map((c) => c.file)))];
+
+/**
+ * Where a multi-clip payload starts when pasted at `at`: the nearest bar start when the project has a BPM
+ * (and snapping is on), otherwise the usual snap rules for the payload's length. Never earlier than r0.
+ */
+export function rangePasteStart(project, item, { at, snap = true, playhead = 0, tol = 0.1 }) {
+  const r0 = project.timing.r0 || 0;
+  if (snap && hasBars(project.tempo)) return r4(Math.max(r0, nearestBar(project.tempo, at).t));
+  return snapStart(project, { at, len: item.len, playhead, tol, snap });
+}
+
+/**
+ * Which existing track each payload track goes to (null = a new voice). A single-track payload goes to
+ * `targetKey` when given. Otherwise tracks pair up by key, then by position; the rest become new voices.
+ * @returns {(string|null)[]} one entry per payload track
+ */
+export function planRangePaste(project, item, { targetKey = null, newVoice = false } = {}) {
+  const used = new Set();
+  const out = item.tracks.map(() => undefined);
+  if (item.tracks.length === 1 && targetKey && !newVoice && project.tracks.some((t) => t.key === targetKey)) return [targetKey];
+  if (item.tracks.length === 1 && newVoice) return [null];
+  item.tracks.forEach((src, i) => {
+    if (project.tracks.some((t) => t.key === src.key) && !used.has(src.key)) { out[i] = src.key; used.add(src.key); }
+  });
+  item.tracks.forEach((src, i) => {
+    if (out[i] !== undefined) return;
+    const cand = project.tracks[src.index];
+    if (cand && !used.has(cand.key)) { out[i] = cand.key; used.add(cand.key); } else out[i] = null;
+  });
+  return out;
+}
+
+/**
+ * Paste a multi-clip payload. Clips are appended last (they win on overlap). `fileMap` maps the payload's
+ * media ids to ids valid in this project (identity when absent). New voices take the source track's mix.
+ * @returns {{start:number, placed:{track:object, clip:object}[], created:number}|null}
+ */
+export function pasteRange(project, item, { at, targetKey = null, newVoice = false, snap = true, playhead = 0, tol = 0.1, fileMap = {}, denoise = 'off', rand = Math.random }) {
+  if (!item || !item.multi || !item.tracks.length) return null;
+  const start = rangePasteStart(project, item, { at, snap, playhead, tol });
+  const plan = planRangePaste(project, item, { targetKey, newVoice });
+  const placed = [];
+  let created = 0;
+  item.tracks.forEach((src, i) => {
+    let tr = plan[i] ? project.tracks.find((t) => t.key === plan[i]) : null;
+    if (!tr) {
+      tr = addTrack(project);
+      tr.denoise = denoise;
+      const m = src.track || {};
+      tr.gain_db = m.gain_db || 0; tr.vol = clone(m.vol || []); tr.vol_history = clone(m.vol_history || []); tr.pan = m.pan || 0;
+      created++;
+    }
+    for (const c of src.clips) {
+      const n = cloneClip(project, c, start + c.at, rand);
+      if (fileMap[c.file]) n.file = fileMap[c.file];
+      tr.clips.push(n);
+      placed.push({ track: tr, clip: n });
+    }
+  });
+  return { start, placed, created };
 }
