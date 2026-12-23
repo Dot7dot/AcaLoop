@@ -10,7 +10,7 @@ import { openProjectSheet, openTrackSheet, openArrangeSheet, openLatencySheet, o
 import { sheetOpen, closeSheet } from './ui/dom.js';
 import { startRecording, stopRecording, cancelRecording, interruptRecording } from './recorder.js';
 import { addMedia } from './media.js';
-import { exportVideo } from './exporter.js';
+import { exportVideo, exportWav } from './exporter.js';
 import { addTrack, removeTrack } from './core/schema.js';
 import { C, fmtTime, loopRange, musicEnd, mkClip, splitClip, clamp, clipEnd } from './core/time.js';
 import { barSpan, hasBars, rangeLabel, removeRange, splitAtTimes } from './core/bars.js';
@@ -312,6 +312,44 @@ async function runExport(draft) {
   }
 }
 
+/** Audio-only export (.wav): same mix as the video soundtrack, saved as a render like videos. Leaves the film ring alone. */
+async function runWavExport() {
+  if (S.exporting || S.rec || !S.project) return;
+  if (!S.project.tracks.some((t) => t.clips.length)) { toast('還沒有任何片段可以匯出'); return; }
+  await unlockAudio();
+  if (S.playing) engine.pause();
+  exportSignal.cancel = false;
+  S.exporting = { progress: 0, msg: '準備中', draft: false, kind: 'wav' };
+  const show = (m) => { $('export-msg').textContent = '音訊 · ' + m + '\n匯出中請保持螢幕開啟，不要切換 App'; };
+  show('準備中');
+  $('export-overlay').hidden = false;
+  document.body.classList.add('exporting');
+  emit('transport'); // disable the export buttons right away
+  const t0 = performance.now();
+  try {
+    const res = await exportWav(S.project, {
+      signal: exportSignal,
+      onProgress: (p, m) => { S.exporting.progress = p; S.exporting.msg = m; show(m); },
+    });
+    const id = 'r_' + Date.now().toString(36);
+    await db.putMedia({ id, project: S.project.id, kind: 'render', blob: res.blob, mime: res.mime, dur: res.dur, name: res.name, created: Date.now() });
+    const rec = { id, name: res.name, size: res.blob.size, draft: false, at: Date.now(), mime: res.mime, dur: res.dur };
+    mutateQuiet((p) => { p.renders = [...(p.renders || []), rec]; });
+    window.__acaloop.lastBlob = res.blob;
+    window.__acaloop.lastExport = { name: res.name, size: res.blob.size, mime: res.mime, draft: false, kind: 'wav', dur: res.dur, seconds: (performance.now() - t0) / 1000, lufs: res.loudness && res.loudness.after };
+    openExportDone(app, { ...rec, blob: res.blob, loudness: res.loudness });
+  } catch (e) {
+    if (e && e.message === 'cancel') toast('已取消匯出');
+    else { console.warn('wav export failed', e); window.__acaloop.lastExportError = String(e && e.message || e); toast(e && e.userMsg ? e.userMsg : '匯出失敗：請再試一次', 5000, 'err'); }
+  } finally {
+    S.exporting = null;
+    $('export-overlay').hidden = true;
+    document.body.classList.remove('exporting');
+    emit('transport');
+    settle();
+  }
+}
+
 /* ---------- UI refresh ---------- */
 function refreshTitle() { $('proj-name').textContent = (S.project && S.project.title) || '未命名'; }
 function refreshLatency() { $('lat-ms').textContent = S.latency ? S.latency + '' : ''; }
@@ -352,7 +390,7 @@ function refreshAll() {
   if (sc) $('cb-loops').textContent = '×' + (sc.loops || 1);
   $('btn-rec').setAttribute('aria-label', S.rec ? '停止錄製' : '錄製');
   const busy = !!S.exporting;
-  for (const id of ['btn-draft', 'btn-export']) $(id).disabled = busy;
+  for (const id of ['btn-wav', 'btn-draft', 'btn-export']) $(id).disabled = busy;
   lastTc = '';
 }
 
@@ -404,6 +442,7 @@ function bind() {
   $('btn-project').onclick = () => openProjectSheet(app);
   $('btn-import').onclick = () => $('file').click();
   $('file').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; await importFiles(f); };
+  $('btn-wav').onclick = runWavExport;
   $('btn-draft').onclick = () => runExport(true);
   $('btn-export').onclick = () => runExport(false);
   $('btn-export-cancel').onclick = () => { exportSignal.cancel = true; };

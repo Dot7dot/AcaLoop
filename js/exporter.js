@@ -10,6 +10,7 @@ import { normalizeLoudness } from './core/lufs.js';
 import { totalDuration, createStallWatchdog } from './core/time.js';
 import { effectiveMix } from './core/mix.js';
 import { pickMime, extForMime } from './core/mime.js';
+import { encodeWav } from './core/wav.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -328,4 +329,28 @@ export async function exportVideo(project, { draft = false, onProgress = () => {
   for (const k of Object.keys(frames.stats)) frameStats[k] = frames.stats[k] - stats0[k];
   return { blob, name, mime: type, dur: total, loudness, frameStats };
   }
+}
+
+/**
+ * Audio-only export: the same offline mix as the video soundtrack (renderMix), encoded as 16-bit PCM WAV.
+ * @returns {Promise<{blob:Blob, name:string, mime:string, dur:number, loudness:object}>}
+ */
+export async function exportWav(project, { onProgress = () => {}, signal = { cancel: false } } = {}) {
+  if (!project.tracks.some((t) => t.clips.length)) throw new Error('empty');
+  await resumeCtx();
+  const keep = new KeepAwake();
+  await keep.start();
+  try {
+    onProgress(0.02, '準備中');
+    const { buffer, loudness } = await renderMix(project, (m) => {
+      onProgress(/^降噪/.test(m) ? 0.1 : m === '混音中' ? 0.5 : 0.8, m);
+    });
+    if (signal.cancel) throw new Error('cancel');
+    onProgress(0.9, '寫入 WAV');
+    await sleep(0); // let the overlay paint before the (synchronous) encode
+    const ab = encodeWav([buffer.getChannelData(0), buffer.getChannelData(1)], buffer.sampleRate);
+    if (signal.cancel) throw new Error('cancel');
+    onProgress(1, '完成');
+    return { blob: new Blob([ab], { type: 'audio/wav' }), name: slug(project.title) + '.wav', mime: 'audio/wav', dur: buffer.length / buffer.sampleRate, loudness };
+  } finally { await keep.stop(); }
 }

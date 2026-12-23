@@ -205,7 +205,7 @@ export function openArrangeSheet(app) {
     const sub = (label, arr, i, max) => field(label, arr[i], max, (v) => edit(() => { arr[i] = v; }));
     c.append(sub('標題格上方小字', tx.tile, 0, 40), sub('標題格中文副標', tx.tile, 3, 40),
       sub('開場副標', tx.opening, 1, 60), sub('片尾大字', tx.end, 0, 20), sub('片尾英文', tx.end, 1, 40), sub('片尾署名', tx.end, 2, 60));
-    c.append(h('h3', {}, '已匯出的影片'));
+    c.append(h('h3', {}, '已匯出的作品'));
     c.append(rendersList(app));
     };
     fill();
@@ -218,6 +218,7 @@ async function getBlob(id) { const r = await db.getMedia(id); return r ? r.blob 
 const fileCache = new Map(); // render id -> File, so navigator.share can run synchronously inside the tap (iOS user activation)
 const PRELOAD_MAX = 3;
 const mkFile = (r, blob) => new File([blob], r.name, { type: r.mime || blob.type || 'video/mp4' });
+const isAudio = (r) => /^audio\//.test(r.mime || '');
 const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
 
 /** Load a render's File into memory ahead of the tap (keeps only the newest few). */
@@ -260,12 +261,12 @@ export function downloadBlob(blob, name) {
 function rendersList(app) {
   const P = S.project;
   const wrap = h('div', { class: 'list' });
-  if (!P.renders || !P.renders.length) return h('p', {}, '還沒有匯出的影片。');
+  if (!P.renders || !P.renders.length) return h('p', {}, '還沒有匯出的作品。');
   const newest = [...P.renders].reverse();
   for (const r of newest.slice(0, PRELOAD_MAX)) prepareShare(r).catch(() => {});
   for (const r of newest) {
     wrap.append(h('div', { class: 'item' },
-      h('div', { class: 't' }, h('b', {}, r.name), h('small', {}, `${fmtSize(r.size)} · ${fmtDate(r.at)}${r.draft ? ' · 草稿' : ''}`)),
+      h('div', { class: 't' }, h('b', {}, r.name), h('small', {}, `${fmtSize(r.size)} · ${fmtDate(r.at)}${r.draft ? ' · 草稿' : ''}${isAudio(r) ? ' · 音訊' : ''}`)),
       h('button', { class: 'key flat k', 'aria-label': '分享', html: icon('share'), onClick: () => shareRender(r) }),
       h('button', { class: 'key flat k', 'aria-label': '下載', html: icon('download'), onClick: async () => downloadBlob(await getBlob(r.id), r.name) }),
       confirmButton('', async () => { await db.deleteMedia(r.id); fileCache.delete(r.id); mutateQuiet((p) => { p.renders = p.renders.filter((x) => x.id !== r.id); }); wrap.replaceWith(rendersList(app)); },
@@ -275,15 +276,18 @@ function rendersList(app) {
 }
 
 export function openExportDone(app, r) {
-  openSheet(r.draft ? '草稿完成' : '成品完成', (c, api) => {
+  const audio = isAudio(r);
+  openSheet(audio ? '音訊完成' : r.draft ? '草稿完成' : '成品完成', (c, api) => {
     c.append(h('p', {}, `${r.name} · ${fmtSize(r.size)}`));
     if (r.loudness && Number.isFinite(r.loudness.after)) c.append(h('p', {}, `響度約 ${r.loudness.after.toFixed(1)} LUFS`));
-    const v = h('video', { src: URL.createObjectURL(r.blob), controls: true, playsinline: true, style: 'width:100%;max-height:46vh;border-radius:14px;background:#000' });
-    c.append(v);
+    const src = URL.createObjectURL(r.blob);
+    c.append(audio
+      ? h('audio', { src, controls: true, preload: 'metadata', style: 'width:100%' })
+      : h('video', { src, controls: true, playsinline: true, style: 'width:100%;max-height:46vh;border-radius:14px;background:#000' }));
     c.append(h('div', { class: 'row-actions' },
-      h('button', { class: 'pill primary', html: icon('share') + ' 分享／存到相簿', onClick: () => shareRender(r) }),
+      h('button', { class: 'pill primary', html: icon('share') + (audio ? ' 分享／存到檔案' : ' 分享／存到相簿'), onClick: () => shareRender(r) }),
       h('button', { class: 'pill', html: icon('download') + ' 下載', onClick: () => downloadBlob(r.blob, r.name) })));
-    c.append(h('p', { style: 'margin-top:12px' }, 'iPhone：在分享選單選「儲存影片」即可存進相簿。'));
+    c.append(h('p', { style: 'margin-top:12px' }, audio ? 'iPhone：在分享選單選「儲存到檔案」即可存成 .wav 檔。' : 'iPhone：在分享選單選「儲存影片」即可存進相簿。'));
   }, { onClose: () => {} });
 }
 
@@ -331,7 +335,8 @@ export function openHelpSheet() {
       h('li', { html: '<b>對齊與彈入時間</b>：選取片段後拖動即可移動（會吸附播放頭、片段邊緣與拍子）。拖每軌左上角的菱形，決定這一格何時彈出。' }),
       h('li', { html: '<b>剪裁與循環</b>：選取片段，拖兩端的把手裁切；播放頭位置按剪刀切開；右下 ⟲ 把手往右拖就會重複（低音、節奏很好用）。' }),
       h('li', { html: '<b>用百分比調平衡</b>：選取片段，上下拖片段裡的細線調音量（顯示 +30%／−20%），連點細線回到 100%。M 靜音、耳機鍵獨奏。建議順序：先低音，再讓主唱最清楚，最後把和聲收進去。' }),
-      h('li', { html: '<b>先出草稿，再匯出成品</b>：閃電鍵做低畫質草稿；綠色圓鍵匯出 1080×1920 成品（即時錄製，匯出時請保持螢幕開啟、不要切換 App）。完成後可分享或存到相簿。' })));
+      h('li', { html: '<b>先出草稿，再匯出成品</b>：閃電鍵做低畫質草稿；綠色圓鍵匯出 1080×1920 成品（即時錄製，匯出時請保持螢幕開啟、不要切換 App）。完成後可分享或存到相簿。' }),
+      h('li', { html: '<b>匯出音訊</b>：波形鍵把目前的混音匯出成 .wav 檔（和成品影片同樣的聲音），完成後可分享或存到「檔案」。' })));
     c.append(h('h3', {}, '手勢'));
     c.append(h('p', {}, '點空白處選聲部並移動播放頭 · 一指拖曳空白處平移 · 兩指捏合縮放 · 在刻度尺上拖曳可拖動播放頭 · 選取片段後拖曳可移動 · 長按片段開啟選單（複製、剪下、複製到後面、切開、刪除）· 長按空白處貼上 · 連點／長按聲部名稱編輯。'));
     c.append(h('h3', {}, '戶外錄音與降噪'));
