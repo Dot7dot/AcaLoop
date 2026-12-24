@@ -17,7 +17,7 @@ export const S = {
   playhead: 0,
   playing: false,
   rec: null,        // {phase:'count'|'rec'|'upload', track, at, kind, digit}
-  exporting: null,  // {progress, msg, draft}
+  exporting: null,  // {progress, msg, draft, kind?: 'wav'}
   view: { pps: 60, t0: -0.5 },
   dirtyAudio: false,
   drag: false,
